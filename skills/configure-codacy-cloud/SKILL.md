@@ -35,17 +35,11 @@ This skill has **three hard requirements**. Verify all three before doing anythi
    ```
    If the repo was never analyzed, or analysis is still running, stop. Tell the user to wait for the first analysis to finish — the whole flow depends on cloud issue data as the baseline.
 
-3. **The Cloud CLI is ≥ 1.3.0** (required to populate `fileCount`). Confirm with:
-   ```bash
-   codacy repo -o json 2>/dev/null | jq -e '.repository.fileCount != null'
-   ```
-   If this prints `false` (or errors), stop. The installed Cloud CLI is older than 1.3.0 and does not populate the summary's `fileCount` field. Tell the user to upgrade to at least 1.3.0 (`npm install -g @codacy/codacy-cloud-cli@latest`) and rerun. The check uses `!= null` rather than `has("fileCount")` so it rejects both absent keys and explicit nulls, and feature presence is checked rather than `--version` because the current CLI hardcodes its `--version` string.
-
-4. **The Cloud CLI is ≥ 1.16.0** (required for `tools --import --source autoconfig`). Confirm with:
+3. **The Cloud CLI is ≥ 1.16.0** (required for `tools --import --source autoconfig`; it also populates the summary's `fileCount` field, added in 1.3.0). Confirm with:
    ```bash
    codacy tools --help | grep -q -- '--source'
    ```
-   If this fails, stop. Tell the user to upgrade to at least 1.16.0 (`npm install -g @codacy/codacy-cloud-cli@latest`) and rerun.
+   If this fails, stop. Tell the user to upgrade to at least 1.16.0 (`npm install -g @codacy/codacy-cloud-cli@latest`) and rerun. Feature presence is checked rather than `--version` because the current CLI hardcodes its `--version` string.
 
 The Cloud CLI auto-detects `provider`, `organization`, and `repository` from the git remote when run inside the repo, so the explicit `<provider> <org> <repo>` arguments shown below are optional in practice.
 
@@ -160,9 +154,19 @@ Configuration Progress:
    `--dest` is overwritten with the union, so `.codacy/auto.config.json` now holds **both** the patterns already enabled on the cloud (for supported tools) **and** the newly suggested patterns. This is the working config for the import path.
 
 3. **Curate the noisy paths in `exclude`.** The import adds every `exclude` glob of `.codacy/auto.config.json` as a Codacy ignore rule (source `autoconfig`, reason "Auto-configuration"). The merge keeps only the `exclude` that `init --auto` wrote. Before the first import, edit `exclude`:
-   - Keep at most 50 noisy paths in total: generated code, vendored code, build output, fixtures. Prefer the paths `init --auto` found (`codacy-analysis discover` lists each one with its kind and evidence), then your own picks. Use fewer, broader globs.
+   - Keep at most 50 noisy paths in total: generated code, vendored code, build output, fixtures. Prefer the global paths `init --auto` wrote (`codacy-analysis discover -f json` lists each one in `suggestedExcludes[]` with its `kind`, `source`, and `files`), then your own picks. Use fewer, broader globs.
+   - Find the noisy folders `discover` missed. Group the baseline issues by folder:
+     ```bash
+     codacy issues -n 1000 -o json 2>/dev/null | jq -r '[.issues[].filePath | split("/") | if length > 1 then .[:-1] | join("/") else "." end] | group_by(.) | map([length, .[0]]) | sort_by(-.[0]) | .[:20][] | @tsv'
+     ```
+     `-n` is at most 1000, so on a repository with more issues this is a sample. For each folder with a large share of the issues that `discover` did not list, check whether it is build output or generated code: the repository's `.gitignore` lists its files, a source file with the same name exists (for example a `.scss` for a `.css`), or a build script writes there. Add only the confirmed folders, as `dir/**`.
+   - Drop a path that another entry already covers: a file or sub-folder under a `dir/**` entry of the same `exclude` (drop `bulma-customizer/index.css` when `bulma-customizer/**` is there). A global `exclude` entry also covers the same path in a per-tool `exclude`, so drop it from the per-tool one. A per-tool entry never covers a global one.
    - Never add infra folders: `infra/`, `terraform/`, `k8s/`, `helm/`, `.github/`.
-   - Put test paths only in the `exclude` of the `Lizard` tool entry, never in the global `exclude`.
+   - Test paths go only in the `exclude` of a `Lizard` tool entry, never in the global `exclude`. With this skill's `--auto` filter, `init --auto` writes no `Lizard` entry, so it writes no test paths. If the merged config has a `Lizard` entry (from the cloud config), add to its `exclude` the paths that this command lists:
+     ```bash
+     codacy-analysis discover -f json 2>/dev/null | jq -r '.suggestedExcludes[] | select(.scope == "metrics-tools") | .pattern'
+     ```
+     Never create a `Lizard` entry for this. With no `Lizard` entry, add no test paths. Test paths count toward the 50: when over, drop test paths first.
    - Use a per-tool `exclude` only for tools that report issues. Codacy limits the number of ignore rules per repository.
    - Write no leading `/`. The Analysis CLI matches nothing with it.
    - Once the first-pass import has run without a fixable row, do not change `exclude` again. Never delete an ignore rule from Codacy: removing a path from `exclude` does not remove its rule.
@@ -237,8 +241,8 @@ Configuration Progress:
      - One item per path: the global `exclude` gives `tools: []` (every tool), a per-tool `exclude` gives the tool's name as shown by `codacy tools`.
      - Leave out the rows of the "weren't imported" table, and the paths Codacy ignores by default.
      - The number of items must equal "N ignore rules added" plus "N already on Codacy". A run on a repository that already has these rules lists the same paths again.
-   - **Path conflicts** — the rows of the "weren't imported" table, and all paths when the import says `has a Codacy configuration file`. These go in `conflicts[]`, one item per conflict type and tool scope, with all its paths in `paths`. `All` in the Tools column gives `toolName: ""`. A row with several tools counts for each of them:
-     - `ConfigurationFile`: the repository has a `.codacy.yaml`, so no rule was added. One item for the global `exclude` (`toolName: ""`) and one per tool with its own `exclude` (for example `Lizard`).
+   - **Path conflicts** — the rows of the "weren't imported" table, and the missing paths when the import says `has a Codacy configuration file`. These go in `conflicts[]`, one item per conflict type and tool scope, with all its paths in `paths`. `All` in the Tools column gives `toolName: ""`. A row with several tools counts for each of them:
+     - `ConfigurationFile`: the repository has a `.codacy.yaml`, so no rule was added. Read `.codacy.yaml` or `.codacy.yml` at the repository root. Global excludes are its top-level `exclude_paths`. Per-tool excludes are `engines.<key>.exclude_paths`, where `<key>` is Codacy's short name for the tool: `lizard` for `Lizard`. `codacy tools` does not show the short name, so do not guess it for other tools: treat all of that tool's paths as missing. A path is already in the file when the same scope has the same glob or a `dir/**` entry that covers it. Make one item for the global `exclude` (`toolName: ""`) and one per tool with its own `exclude` (for example `Lizard`), each with only the paths that the file does not already have. Omit an item with no missing paths.
      - `LimitReached`: the Reason names the repository limit of ignore rules ("This repository already has N file and folder rules." or "This repository would need more than N pattern rules that need full matching.").
      - `InvalidPattern`: any other Reason from Codacy.
    - Do not create or modify any file in the repository.
@@ -358,7 +362,7 @@ Write `.codacy/configure-codacy-cloud-summary.json`. `before` values come from t
       "toolName": "",
       "conflict": "ConfigurationFile",
       "paths": ["src/generated/**", "third_party_gen/**"],
-      "reason": "The repository has a .codacy.yaml, so Codacy reads ignores from it. Add these paths to exclude_paths in .codacy.yaml."
+      "reason": "The repository has a .codacy.yaml, so Codacy reads ignores from it, and its top-level exclude_paths does not have these paths. Add them there."
     }
   ]
 }
