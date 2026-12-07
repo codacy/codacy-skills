@@ -4,7 +4,7 @@ description: Tunes an existing Codacy Cloud repository's configuration directly 
 license: MIT
 metadata:
   author: Codacy
-  version: 1.2.0
+  version: 1.3.0
 ---
 
 # Configure Codacy (Cloud)
@@ -35,11 +35,11 @@ This skill has **three hard requirements**. Verify all three before doing anythi
    ```
    If the repo was never analyzed, or analysis is still running, stop. Tell the user to wait for the first analysis to finish — the whole flow depends on cloud issue data as the baseline.
 
-3. **The Cloud CLI is ≥ 1.16.0** (required for `tools --import --source autoconfig`; it also populates the summary's `fileCount` field, added in 1.3.0). Confirm with:
+3. **The Cloud CLI is ≥ 1.17.0** (required for `tools --import --source autoconfig` and its one line per ignore rule; it also populates the summary's `fileCount` field, added in 1.3.0). Confirm with:
    ```bash
-   codacy tools --help | grep -q -- '--source'
+   v=$(codacy --version 2>/dev/null) && [ "$(printf '%s\n' 1.17.0 "$v" | sort -V | head -n 1)" = 1.17.0 ]
    ```
-   If this fails, stop. Tell the user to upgrade to at least 1.16.0 (`npm install -g @codacy/codacy-cloud-cli@latest`) and rerun. Feature presence is checked rather than `--version` because the current CLI hardcodes its `--version` string.
+   If this fails, stop. Tell the user to upgrade to at least 1.17.0 (`npm install -g @codacy/codacy-cloud-cli@latest`) and rerun. `codacy --version` prints the installed package version, for example `1.17.0`.
 
 The Cloud CLI auto-detects `provider`, `organization`, and `repository` from the git remote when run inside the repo, so the explicit `<provider> <org> <repo>` arguments shown below are optional in practice.
 
@@ -184,10 +184,13 @@ Configuration Progress:
      codacy tools --import .codacy/auto.config.json --source autoconfig --dry-run
      codacy tools --import .codacy/auto.config.json --source autoconfig -y | tee .codacy/tmp/import-pass1.txt
      ```
-     Read the text output, not JSON: the import has no `-o json` and exits 0 even when rules fail. Use the dry run to check `exclude`: if more than 50 rules would be added, or the table has a row about a tool that isn't on Codacy or a leading `/`, fix `exclude` before the `-y` run. The `-y` run prints the dry-run lines first ("would be added", "won't be imported"), then the real result after the tool changes. Read the real result. When there is none (a `.codacy.yaml`, or no path left to add), read the dry-run lines:
-     - `N ignore rules added` and `N already on Codacy.`: the rules this import added, and the rules that were already there. `N already ignored by Codacy's defaults.` counts paths Codacy ignores anyway (for example `node_modules`, `vendor`, `dist`, `*.min.js`): they get no rule.
+     Read the text output, not JSON: the import has no `-o json` and exits 0 even when rules fail. Use the dry run to check `exclude`: if more than 50 rules would be added, or the table has a row about a tool that isn't on Codacy or a leading `/`, fix `exclude` before the `-y` run. The `-y` run prints the dry-run block first (it starts at `N ignore rules would be added`), then the real block after the tool changes (it starts at `N ignore rules added`, with `✓` in front when N > 0). Read only the real block, from its first line to the end of the output. Never mix lines of the two blocks. When there is no real block (a `.codacy.yaml`, or no path left to add), read the dry-run block. A count can be singular (`1 ignore rule`, `1 other ignore rule`, `1 exclude pattern`). Each count line below is followed by one indented line per rule, with columns separated by spaces. `<tools>` is `every tool`, or the tool names separated by `, `:
+     - `N ignore rules added` (`would be added` in the dry run), with an optional `, X for every tool and Y for specific tools`: lines `<path>   <tools>`, the rules this import added.
+     - `N already on Codacy.`: lines `<path>   <tools>   added by <who>`, the rules that were there before this import. `<who>` is `auto-configuration` (an earlier auto-configuration run), `user`, `autoconfig (other)`, or `unknown` (then `<tools>` is `unknown tools`).
+     - `N already ignored by Codacy's defaults.`: lines `<path>`, paths Codacy ignores anyway (for example `node_modules`, `vendor`, `dist`, `*.min.js`). They get no rule.
+     - `N other ignore rules from auto-configuration:`: lines `<path>   <tools>`, rules an earlier auto-configuration run added that this `exclude` does not have. The import keeps them.
      - `has a Codacy configuration file`: the repository has a `.codacy.yaml`, so no rule is added and `pathChanges` is `[]`.
-     - `N exclude patterns weren't imported:` and its table (Pattern, Tools, Reason). `All` in the Tools column means every tool.
+     - `N exclude patterns weren't imported:` (`won't be imported` in the dry run) and its table (Pattern, Tools, Reason). `All` in the Tools column means every tool.
 
      A reason about a tool that isn't on Codacy, or about a leading `/`, is not a conflict. Fix the `exclude` in the config and import again.
    - **Cloud-only tools** — change directly with the Cloud CLI:
@@ -237,13 +240,16 @@ Configuration Progress:
 3. **Evaluate the results.** If needed, inspect specific tools or patterns to confirm (`codacy patterns <tool> --enabled -o json`, `codacy tool <tool> -o json`). Identify:
    - **What went well** — noise reduction, and new *relevant* detections (especially Security).
    - **What did not go well** — noisy patterns that could **not** be disabled because the tool uses its own Configuration File, or because they are enforced by a Coding Standard. These go in `conflicts[]`.
-   - **Path ignores** — build `pathChanges[]` from the `exclude` paths you wrote, and the first-pass import output (`.codacy/tmp/import-pass1.txt`):
-     - One item per path: the global `exclude` gives `tools: []` (every tool), a per-tool `exclude` gives the tool's name as shown by `codacy tools`.
-     - Leave out the rows of the "weren't imported" table, and the paths Codacy ignores by default.
-     - The number of items must equal "N ignore rules added" plus "N already on Codacy". A run on a repository that already has these rules lists the same paths again.
+   - **Path ignores** — build `pathChanges[]` only from the rule lines of the first-pass import output (`.codacy/tmp/import-pass1.txt`), never from the `exclude` you wrote. Read the real block; without one, the dry-run block (see the first pass, step 5). One item per line of these parts:
+     - every line under `N ignore rules added`. A line under `would be added` never counts: that rule was not added.
+     - every line under `N already on Codacy.` that ends with `added by auto-configuration`.
+     - every line under `N other ignore rules from auto-configuration:`.
+
+     Leave out every other line: `added by user`, `added by autoconfig (other)`, and `added by unknown` rules are not auto-configuration's. Leave out the defaults lines and the rows of the "weren't imported" table too. `path` is the first column of the line. `tools` is `[]` for `every tool`, otherwise the listed names. `reason` is your reason for the path when you put it in `exclude` in this run, otherwise "Added by an earlier auto-configuration run."
    - **Path conflicts** — the rows of the "weren't imported" table, and the missing paths when the import says `has a Codacy configuration file`. These go in `conflicts[]`, one item per conflict type and tool scope, with all its paths in `paths`. `All` in the Tools column gives `toolName: ""`. A row with several tools counts for each of them:
-     - `ConfigurationFile`: the repository has a `.codacy.yaml`, so no rule was added. Read `.codacy.yaml` or `.codacy.yml` at the repository root. Global excludes are its top-level `exclude_paths`. Per-tool excludes are `engines.<key>.exclude_paths`, where `<key>` is Codacy's short name for the tool: `lizard` for `Lizard`. `codacy tools` does not show the short name, so do not guess it for other tools: treat all of that tool's paths as missing. A path is already in the file when the same scope has the same glob or a `dir/**` entry that covers it. Make one item for the global `exclude` (`toolName: ""`) and one per tool with its own `exclude` (for example `Lizard`), each with only the paths that the file does not already have. Omit an item with no missing paths.
+     - `ConfigurationFile`: the repository has a `.codacy.yaml`, so no rule was added. Read `.codacy.yaml` or `.codacy.yml` at the repository root. Global excludes are its top-level `exclude_paths`. Per-tool excludes are `engines.<key>.exclude_paths`, where `<key>` is Codacy's short name for the tool: `lizard` for `Lizard`. `codacy tools` does not show the short name, so do not guess it for other tools: treat all of that tool's paths as missing. A path is already in the file when the same scope has the same glob or a `dir/**` entry that covers it. A per-tool path that the top-level `exclude_paths` covers is also already in the file: Codacy ignores those files for every tool. Make one item for the global `exclude` (`toolName: ""`) and one per tool with its own `exclude` (for example `Lizard`), each with only the paths that the file does not already have. Omit an item with no missing paths.
      - `LimitReached`: the Reason names the repository limit of ignore rules ("This repository already has N file and folder rules." or "This repository would need more than N pattern rules that need full matching.").
+     - `AlreadyExists`: the Reason starts with "This path already has a rule for". The path already has a rule for other tools, so the rule for this row's tools was not made. The `reason` names the tools of the existing rule (the names after "a rule for") and the fix: on the Ignore rules page, add the row's tools to that rule (for `All`, make it apply to every tool). Such a path never goes in `pathChanges`.
      - `InvalidPattern`: any other Reason from Codacy.
    - Do not create or modify any file in the repository.
 
@@ -374,9 +380,9 @@ Write `.codacy/configure-codacy-cloud-summary.json`. `before` values come from t
 - **`toolName`** (used in `toolChanges`, `patternChanges`, `conflicts`) — the tool's **name as shown by `codacy tools`** (the cloud-side identifier you actually store and act on). Note this can differ from the Analysis CLI config `toolId`. In a path conflict for every tool, use `""`. Never `null` and never omit it: one conflict without a string `toolName` or `reason` drops the whole `conflicts` list.
 - **`toolChanges`** — one entry per whole tool enabled or disabled. `action`: `"enabled"` or `"disabled"`. `patternsAffected`: number of patterns in that tool.
 - **`patternChanges`** — one entry per individual pattern change within a tool that stays enabled. `action`: `"enabled"`, `"disabled"`, or `"updated"`. `deltaIssues`: change in this pattern's issue count, baseline vs final. `parameters`: array of `{id, before, after}` for tuned parameters, `[]` otherwise. Do not list patterns that were added/removed as part of a whole-tool change — those are covered by `toolChanges`.
-- **`pathChanges`** — array of `{path, tools, reason}`, one item per path the import added as an ignore rule (or that was already on Codacy). `tools`: cloud tool names, `[]` for every tool. `reason`: why the path is noise. Nothing is written to the repo. Do not write `recommendedPathsToIgnore`.
+- **`pathChanges`** — array of `{path, tools, reason}`, one item per ignore rule of auto-configuration in the import output: added by this import, already on Codacy `added by auto-configuration`, or listed under `other ignore rules from auto-configuration`. Never a rule added by anyone else. `tools`: cloud tool names, `[]` for every tool. `reason`: why the path is noise, or "Added by an earlier auto-configuration run." for a rule you did not pick in this run. Nothing is written to the repo. Do not write `recommendedPathsToIgnore`.
 - **`keyImprovements`** — 3–6 human-readable sentences summarizing the most impactful changes, suitable to present to the user.
-- **`conflicts`** — array of changes that were attempted but blocked. `patternId` is **optional**: **omit it for whole-tool conflicts** (e.g. a tool that can't be disabled because a standard enforces it), and **include it for pattern-level conflicts**. `conflict`: `"EnforcedByCodingStandard"` (include `codingStandardName`), `"ConfigurationFile"`, `"LimitReached"`, or `"InvalidPattern"`. A path conflict has no `patternId` and has `paths`: the blocked `exclude` paths. `reason`: what it reports and the recommended action (edit the coding standard / edit the tool's own config file / add the paths to `.codacy.yaml` / fix or drop the path).
+- **`conflicts`** — array of changes that were attempted but blocked. `patternId` is **optional**: **omit it for whole-tool conflicts** (e.g. a tool that can't be disabled because a standard enforces it), and **include it for pattern-level conflicts**. `conflict`: `"EnforcedByCodingStandard"` (include `codingStandardName`), `"ConfigurationFile"`, `"LimitReached"`, `"AlreadyExists"`, or `"InvalidPattern"`. A path conflict has no `patternId` and has `paths`: the blocked `exclude` paths. `reason`: what it reports and the recommended action (edit the coding standard / edit the tool's own config file / add the paths to `.codacy.yaml` / add the tools to the existing rule on the Ignore rules page / fix or drop the path).
 
 ## Noise-evaluation guidance
 
