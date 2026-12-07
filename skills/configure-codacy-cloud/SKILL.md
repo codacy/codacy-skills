@@ -172,6 +172,7 @@ Configuration Progress:
    - If a noisy pattern is **tunable** via parameters (complexity thresholds like Lizard CCN/NLOC, line-length limits), **raise the parameter** instead of disabling.
    - Otherwise, if it is noisy and irrelevant, **disable** it.
    - To inspect concrete examples for a pattern before deciding: `codacy issues -p <patternId> -o json 2>/dev/null | jq '.'`.
+   - The baseline still counts issues in the step-3 `exclude` paths. Before you disable or tune a pattern, run `codacy issues -p <patternId> -n 1000 -o json 2>/dev/null` and check the file paths. If most issues are in `exclude` paths, do not change the pattern in this pass. The second pass judges it again from `overview-pass1.json`.
 
 5. **Apply the changes (dual mechanism):**
    - **Supported tools** — edit `.codacy/auto.config.json` (remove patterns to disable; edit `parameters` to tune; remove a tool entry to disable the tool), then import. Run the dry run first, then the real import, both with `--source autoconfig`:
