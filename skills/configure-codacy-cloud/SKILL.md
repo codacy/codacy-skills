@@ -179,9 +179,9 @@ Configuration Progress:
      codacy tools --import .codacy/auto.config.json --source autoconfig --dry-run
      codacy tools --import .codacy/auto.config.json --source autoconfig -y | tee .codacy/tmp/import-pass1.txt
      ```
-     Read the text output, not JSON: the import has no `-o json` and exits 0 even when rules fail. The `-y` run prints the dry-run lines first ("would be added", "won't be imported"), then the real result after the tool changes. Read the real result:
+     Read the text output, not JSON: the import has no `-o json` and exits 0 even when rules fail. Use the dry run to check `exclude`: if more than 20 rules would be added, or the table has a row about a tool that isn't on Codacy or a leading `/`, fix `exclude` before the `-y` run. The `-y` run prints the dry-run lines first ("would be added", "won't be imported"), then the real result after the tool changes. Read the real result. When there is none (a `.codacy.yaml`, or no path left to add), read the dry-run lines:
      - `N ignore rules added` and `N already on Codacy.`: the rules this import added, and the rules that were already there. `N already ignored by Codacy's defaults.` counts paths Codacy ignores anyway (for example `node_modules`, `vendor`, `dist`, `*.min.js`): they get no rule.
-     - `has a Codacy configuration file`: the repository has a `.codacy.yaml`, so no rule was added.
+     - `has a Codacy configuration file`: the repository has a `.codacy.yaml`, so no rule is added and `pathChanges` is `[]`.
      - `N exclude patterns weren't imported:` and its table (Pattern, Tools, Reason). `All` in the Tools column means every tool.
 
      A reason about a tool that isn't on Codacy, or about a leading `/`, is not a conflict. Fix the `exclude` in the config and import again.
@@ -238,7 +238,7 @@ Configuration Progress:
      - The number of items must equal "N ignore rules added" plus "N already on Codacy". A run on a repository that already has these rules lists the same paths again.
    - **Path conflicts** — the rows of the "weren't imported" table, and all paths when the import says `has a Codacy configuration file`. These go in `conflicts[]`, one item per conflict type and tool scope, with all its paths in `paths`. `All` in the Tools column gives `toolName: ""`. A row with several tools counts for each of them:
      - `ConfigurationFile`: the repository has a `.codacy.yaml`, so no rule was added. One item for the global `exclude` (`toolName: ""`) and one per tool with its own `exclude` (for example `Lizard`).
-     - `LimitReached`: the Reason names the repository limit of ignore rules (for example "This repository already has N file and folder rules.").
+     - `LimitReached`: the Reason names the repository limit of ignore rules ("This repository already has N file and folder rules." or "This repository would need more than N pattern rules that need full matching.").
      - `InvalidPattern`: any other Reason from Codacy.
    - Do not create or modify any file in the repository.
 
