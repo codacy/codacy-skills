@@ -160,7 +160,7 @@ Configuration Progress:
    `--dest` is overwritten with the union, so `.codacy/auto.config.json` now holds **both** the patterns already enabled on the cloud (for supported tools) **and** the newly suggested patterns. This is the working config for the import path.
 
 3. **Curate the noisy paths in `exclude`.** The import adds every `exclude` glob of `.codacy/auto.config.json` as a Codacy ignore rule (source `autoconfig`, reason "Auto-configuration"). The merge keeps only the `exclude` that `init --auto` wrote. Before the first import, edit `exclude`:
-   - Keep at most 20 noisy paths in total: generated code, vendored code, build output, fixtures. Prefer the paths `init --auto` found (`codacy-analysis discover` lists each one with its kind and evidence), then your own picks. Use fewer, broader globs.
+   - Keep at most 50 noisy paths in total: generated code, vendored code, build output, fixtures. Prefer the paths `init --auto` found (`codacy-analysis discover` lists each one with its kind and evidence), then your own picks. Use fewer, broader globs.
    - Never add infra folders: `infra/`, `terraform/`, `k8s/`, `helm/`, `.github/`.
    - Put test paths only in the `exclude` of the `Lizard` tool entry, never in the global `exclude`.
    - Use a per-tool `exclude` only for tools that report issues. Codacy limits the number of ignore rules per repository.
@@ -180,7 +180,7 @@ Configuration Progress:
      codacy tools --import .codacy/auto.config.json --source autoconfig --dry-run
      codacy tools --import .codacy/auto.config.json --source autoconfig -y | tee .codacy/tmp/import-pass1.txt
      ```
-     Read the text output, not JSON: the import has no `-o json` and exits 0 even when rules fail. Use the dry run to check `exclude`: if more than 20 rules would be added, or the table has a row about a tool that isn't on Codacy or a leading `/`, fix `exclude` before the `-y` run. The `-y` run prints the dry-run lines first ("would be added", "won't be imported"), then the real result after the tool changes. Read the real result. When there is none (a `.codacy.yaml`, or no path left to add), read the dry-run lines:
+     Read the text output, not JSON: the import has no `-o json` and exits 0 even when rules fail. Use the dry run to check `exclude`: if more than 50 rules would be added, or the table has a row about a tool that isn't on Codacy or a leading `/`, fix `exclude` before the `-y` run. The `-y` run prints the dry-run lines first ("would be added", "won't be imported"), then the real result after the tool changes. Read the real result. When there is none (a `.codacy.yaml`, or no path left to add), read the dry-run lines:
      - `N ignore rules added` and `N already on Codacy.`: the rules this import added, and the rules that were already there. `N already ignored by Codacy's defaults.` counts paths Codacy ignores anyway (for example `node_modules`, `vendor`, `dist`, `*.min.js`): they get no rule.
      - `has a Codacy configuration file`: the repository has a `.codacy.yaml`, so no rule is added and `pathChanges` is `[]`.
      - `N exclude patterns weren't imported:` and its table (Pattern, Tools, Reason). `All` in the Tools column means every tool.
