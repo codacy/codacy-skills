@@ -4,7 +4,7 @@ description: Uses the Codacy Cloud CLI to query repositories, issues, security f
 license: MIT
 metadata:
   author: Codacy
-  version: 1.6.1
+  version: 1.7.0
 ---
 
 # Codacy Cloud CLI
@@ -250,6 +250,8 @@ codacy tools gh my-org my-repo --import                          # imports from 
 codacy tools gh my-org my-repo --import ./custom-config.json     # imports from a custom path
 codacy tools gh my-org my-repo --import -y                       # skip confirmation prompt
 codacy tools gh my-org my-repo --import --force -y               # unlink coding standard first, then import
+codacy tools gh my-org my-repo --import --dry-run                # show what would change, change nothing
+codacy tools gh my-org my-repo --import .codacy/auto.config.json --source autoconfig -y   # record ignore rules as added by auto-configuration
 ```
 
 The `--import` flag reads a local `.codacy/codacy.config.json` (or a specified path) and applies the tool and pattern configuration to the Codacy Cloud repository. Use `-y` (`--skip-approval`) to skip the interactive confirmation. Use `--force` to unlink the repository from its Coding Standard before importing — this is required when org-level standards block pattern changes.
@@ -258,6 +260,8 @@ The `--import` flag reads a local `.codacy/codacy.config.json` (or a specified p
 - Preserves cloud-only tools during import — only tools supported locally are modified; cloud-only tools (e.g., SonarSharp, Codacy ScalaMeta Pro) keep their existing enabled/disabled state
 - Handles config-file mode correctly — when a tool uses a local configuration file, the import skips resetting its managed patterns (they don't apply)
 - Surfaces structured API error details on import failures, including which tools/patterns conflicted and why
+- Adds the config's `exclude` paths (global and per tool) as Codacy ignore rules (CLI ≥ 1.16.0). `--source user|autoconfig` sets who the rules are recorded as added by (default `user`); `autoconfig` gives the reason "Auto-configuration". It never deletes a rule. A rule that already exists counts as "already on Codacy". A repository with a `.codacy.yaml` gets no rule. Paths that are not imported are listed in a table with the reason. The output is text only, and the command exits 0 even when rules fail
+- `--dry-run` shows the tool, pattern, and ignore-rule changes and changes nothing. `--dry-run` and `--source` only work with `--import`
 
 **Note:** The `.codacy/codacy.config.json` file is for local analysis only. Committing it to the repository does NOT affect Codacy Cloud. The `--import` command is the only way to sync local config to Cloud.
 

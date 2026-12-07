@@ -1,10 +1,10 @@
 ---
 name: configure-codacy-cloud
-description: Tunes an existing Codacy Cloud repository's configuration directly on the cloud, without local analysis, by importing the current config, suggesting higher-signal tools and patterns, reanalyzing, and iteratively reducing noise across two tuning passes. Requires the repository to already be on Codacy with at least one finished analysis. Uses the Codacy Analysis CLI only for config-file operations and the Codacy Cloud CLI for everything else. Produces a machine-readable JSON summary of pattern, tool, category, and severity changes plus conflicts and recommended path ignores. Use when the user wants to configure or tune Codacy directly on the cloud, reduce noise on a repository already analyzed by Codacy, optimize cloud patterns and tools, or improve the signal of cloud issues without running local analysis.
+description: Tunes an existing Codacy Cloud repository's configuration directly on the cloud, without local analysis, by importing the current config, suggesting higher-signal tools and patterns, reanalyzing, and iteratively reducing noise across two tuning passes. Requires the repository to already be on Codacy with at least one finished analysis. Uses the Codacy Analysis CLI only for config-file operations and the Codacy Cloud CLI for everything else. Produces a machine-readable JSON summary of pattern, tool, category, and severity changes plus conflicts and the path ignores it applied. Use when the user wants to configure or tune Codacy directly on the cloud, reduce noise on a repository already analyzed by Codacy, optimize cloud patterns and tools, or improve the signal of cloud issues without running local analysis.
 license: MIT
 metadata:
   author: Codacy
-  version: 1.1.0
+  version: 1.2.0
 ---
 
 # Configure Codacy (Cloud)
@@ -41,6 +41,12 @@ This skill has **three hard requirements**. Verify all three before doing anythi
    ```
    If this prints `false` (or errors), stop. The installed Cloud CLI is older than 1.3.0 and does not populate the summary's `fileCount` field. Tell the user to upgrade to at least 1.3.0 (`npm install -g @codacy/codacy-cloud-cli@latest`) and rerun. The check uses `!= null` rather than `has("fileCount")` so it rejects both absent keys and explicit nulls, and feature presence is checked rather than `--version` because the current CLI hardcodes its `--version` string.
 
+4. **The Cloud CLI is ≥ 1.16.0** (required for `tools --import --source autoconfig`). Confirm with:
+   ```bash
+   codacy tools --help | grep -q -- '--source'
+   ```
+   If this fails, stop. Tell the user to upgrade to at least 1.16.0 (`npm install -g @codacy/codacy-cloud-cli@latest`) and rerun.
+
 The Cloud CLI auto-detects `provider`, `organization`, and `repository` from the git remote when run inside the repo, so the explicit `<provider> <org> <repo>` arguments shown below are optional in practice.
 
 **CLI output caveat:** both CLIs print progress lines to stderr before their JSON output. When piping to `jq`, redirect stderr: `codacy ... -o json 2>/dev/null | jq '...'`.
@@ -55,7 +61,7 @@ The key principle is the same as the local variant: **start from a higher-signal
 
 Tools fall into two groups, and changes are applied through **two different mechanisms**:
 
-- **Tools supported by the Analysis CLI** (those listed by `codacy-analysis info`, see [supported-tools.md](../codacy-analysis-cli/references/supported-tools.md)) are configured by editing the `.codacy/auto.config.json` file and importing it: `codacy tools --import .codacy/auto.config.json`. The import **reconciles supported tools to the file's contents**: a supported tool present in the file has its patterns replaced by the file's, and a supported tool **absent** from the file is **disabled** by the import (you will see `N tool will be disabled: ...` in the import plan). **Cloud-only tools** — those outside the Analysis CLI's scope — are never in the file and keep their state.
+- **Tools supported by the Analysis CLI** (those listed by `codacy-analysis info`, see [supported-tools.md](../codacy-analysis-cli/references/supported-tools.md)) are configured by editing the `.codacy/auto.config.json` file and importing it: `codacy tools --import .codacy/auto.config.json --source autoconfig`. The import **reconciles supported tools to the file's contents**: a supported tool present in the file has its patterns replaced by the file's, and a supported tool **absent** from the file is **disabled** by the import (you will see `N tool will be disabled: ...` in the import plan). **Cloud-only tools** — those outside the Analysis CLI's scope — are never in the file and keep their state.
 - **Cloud-only tools** (enabled in Codacy but not runnable by the Analysis CLI, e.g. SonarSharp, Codacy ScalaMeta Pro) cannot be configured via the import. Change them directly with the Cloud CLI: `codacy tool`, `codacy pattern`, `codacy patterns`.
 
 **Cloud tool name vs config `toolId`.** The Cloud CLI commands (`codacy tool`, `codacy pattern`, `codacy patterns`) address tools by their **cloud name** as shown by `codacy tools` — which for some tools **differs** from the Analysis CLI config `toolId`. The clearest case: the config `toolId` is `Semgrep`, but the cloud tool is named `Opengrep`, so `codacy patterns Semgrep` fails with `Tool "Semgrep" not found` while `codacy patterns Opengrep` works. When a Cloud CLI command reports a tool as not found, check the name in `codacy tools -o json` and use that. (The import path, which keys by `toolId`, is unaffected.)
@@ -67,7 +73,7 @@ Read [the config format reference](../codacy-analysis-cli/references/config-form
 ```
 Configuration Progress:
 - [ ] Startup: verify requirements, capture baseline, import cloud config, split tools
-- [ ] First pass: generate + merge config, first noise cut, apply, reanalyze
+- [ ] First pass: generate + merge config, curate excludes, first noise cut, apply, reanalyze
 - [ ] Second pass: evaluate impact, second noise cut, apply, reanalyze
 - [ ] Final: capture after metrics, evaluate, emit JSON summary, clean up
 ```
@@ -153,17 +159,32 @@ Configuration Progress:
    ```
    `--dest` is overwritten with the union, so `.codacy/auto.config.json` now holds **both** the patterns already enabled on the cloud (for supported tools) **and** the newly suggested patterns. This is the working config for the import path.
 
-3. **First noise evaluation** against `.codacy/tmp/overview-before.json`. Work through patterns by issue count (highest first), applying the [noise-evaluation guidance](#noise-evaluation-guidance):
+3. **Curate the noisy paths in `exclude`.** The import adds every `exclude` glob of `.codacy/auto.config.json` as a Codacy ignore rule (source `autoconfig`, reason "Auto-configuration"). The merge keeps only the `exclude` that `init --auto` wrote. Before the first import, edit `exclude`:
+   - Keep at most 20 noisy paths in total: generated code, vendored code, build output, fixtures. Prefer the paths `init --auto` found (`codacy-analysis discover` lists each one with its kind and evidence), then your own picks. Use fewer, broader globs.
+   - Never add infra folders: `infra/`, `terraform/`, `k8s/`, `helm/`, `.github/`.
+   - Put test paths only in the `exclude` of the `Lizard` tool entry, never in the global `exclude`.
+   - Use a per-tool `exclude` only for tools that report issues. Codacy limits the number of ignore rules per repository.
+   - Write no leading `/`. The Analysis CLI matches nothing with it.
+   - Once the first-pass import has run without a fixable row, do not change `exclude` again. Never delete an ignore rule from Codacy: removing a path from `exclude` does not remove its rule.
+
+4. **First noise evaluation** against `.codacy/tmp/overview-before.json`. Work through patterns by issue count (highest first), applying the [noise-evaluation guidance](#noise-evaluation-guidance):
    - Start from the overview's suggested actions, per-pattern counts, and false-positive ratios.
    - If a noisy pattern is **tunable** via parameters (complexity thresholds like Lizard CCN/NLOC, line-length limits), **raise the parameter** instead of disabling.
    - Otherwise, if it is noisy and irrelevant, **disable** it.
    - To inspect concrete examples for a pattern before deciding: `codacy issues -p <patternId> -o json 2>/dev/null | jq '.'`.
 
-4. **Apply the changes (dual mechanism):**
-   - **Supported tools** — edit `.codacy/auto.config.json` (remove patterns to disable; edit `parameters` to tune; remove a tool entry to disable the tool), then import:
+5. **Apply the changes (dual mechanism):**
+   - **Supported tools** — edit `.codacy/auto.config.json` (remove patterns to disable; edit `parameters` to tune; remove a tool entry to disable the tool), then import. Run the dry run first, then the real import, both with `--source autoconfig`:
      ```bash
-     codacy tools --import .codacy/auto.config.json -y
+     codacy tools --import .codacy/auto.config.json --source autoconfig --dry-run
+     codacy tools --import .codacy/auto.config.json --source autoconfig -y | tee .codacy/tmp/import-pass1.txt
      ```
+     Read the text output, not JSON: the import has no `-o json` and exits 0 even when rules fail. The `-y` run prints the dry-run lines first ("would be added", "won't be imported"), then the real result after the tool changes. Read the real result:
+     - `N ignore rules added` and `N already on Codacy.`: the rules this import added, and the rules that were already there. `N already ignored by Codacy's defaults.` counts paths Codacy ignores anyway (for example `node_modules`, `vendor`, `dist`, `*.min.js`): they get no rule.
+     - `has a Codacy configuration file`: the repository has a `.codacy.yaml`, so no rule was added.
+     - `N exclude patterns weren't imported:` and its table (Pattern, Tools, Reason). `All` in the Tools column means every tool.
+
+     A reason about a tool that isn't on Codacy, or about a leading `/`, is not a conflict. Fix the `exclude` in the config and import again.
    - **Cloud-only tools** — change directly with the Cloud CLI:
      ```bash
      codacy pattern <provider> <org> <repo> <tool> <patternId> --disable
@@ -173,7 +194,7 @@ Configuration Progress:
      ```
    - If any change is rejected with a **409 conflict** — the pattern/tool is enforced by a Coding Standard, or the tool uses its own Configuration File — **record it in `conflicts[]` and move on**. Never unlink standards and never use `--force`.
 
-5. **Reanalyze and wait:**
+6. **Reanalyze and wait:**
    ```bash
    codacy repo --reanalyze-and-wait -o json 2>/dev/null > .codacy/tmp/delta-pass1.json
    ```
@@ -192,7 +213,7 @@ Configuration Progress:
    - **Judge the newly enabled patterns:** did they surface *relevant* issues, or noise? Disable patterns that turned out irrelevant for this codebase or that only produced false positives (apply the same caution to Security patterns described in the guidance below).
    - **Net-issue guardrail:** one goal of this skill is *fewer, more relevant* results. If the total issue count rose markedly versus the baseline, decide what to cut from the newly enabled set — a final count above the baseline is a red flag **unless** one of these holds: (a) the repo started from a very minimal configuration (some growth is expected and healthy), or (b) the dominant baseline noise is **enforced by a coding standard** and therefore could not be cut from the repo. In case (b), a flat or higher total is an expected outcome, **not** a failure — record the locked patterns/tools in `conflicts[]` with a recommendation to edit the standard, and do **not** over-cut genuinely useful new findings (especially Security) just to force the headline number down. Be smart: keep the high-value new findings, trim the rest.
 
-3. **Apply the changes again** with the same dual mechanism (edit `.codacy/auto.config.json` + `codacy tools --import .codacy/auto.config.json` for supported tools; `codacy pattern`/`patterns`/`tool` for cloud-only). Record any new 409 conflicts in `conflicts[]`.
+3. **Apply the changes again** with the same dual mechanism (edit `.codacy/auto.config.json` + `codacy tools --import .codacy/auto.config.json --source autoconfig --dry-run`, then the same command with `-y`, for supported tools; this import adds no rule, because the `exclude` paths are already on Codacy; `codacy pattern`/`patterns`/`tool` for cloud-only). Record any new 409 conflicts in `conflicts[]`.
 
 4. **Reanalyze and wait:**
    ```bash
@@ -211,9 +232,17 @@ Configuration Progress:
 3. **Evaluate the results.** If needed, inspect specific tools or patterns to confirm (`codacy patterns <tool> --enabled -o json`, `codacy tool <tool> -o json`). Identify:
    - **What went well** — noise reduction, and new *relevant* detections (especially Security).
    - **What did not go well** — noisy patterns that could **not** be disabled because the tool uses its own Configuration File, or because they are enforced by a Coding Standard. These go in `conflicts[]`.
-   - **Recommendations outside patterns** — files or paths that are generating disproportionate or future noise and could be ignored. These go in `recommendedPathsToIgnore[]` as recommendations only. (Cloud file exclusions are applied via a `.codacy.yaml` committed to the default branch — mention this to the user, but do not create or modify any file.)
+   - **Path ignores** — build `pathChanges[]` from the `exclude` paths you wrote, and the first-pass import output (`.codacy/tmp/import-pass1.txt`):
+     - One item per path: the global `exclude` gives `tools: []` (every tool), a per-tool `exclude` gives the tool's name as shown by `codacy tools`.
+     - Leave out the rows of the "weren't imported" table, and the paths Codacy ignores by default.
+     - The number of items must equal "N ignore rules added" plus "N already on Codacy". A run on a repository that already has these rules lists the same paths again.
+   - **Path conflicts** — the rows of the "weren't imported" table, and all paths when the import says `has a Codacy configuration file`. These go in `conflicts[]`, one item per conflict type and tool scope, with all its paths in `paths`. `All` in the Tools column gives `toolName: ""`. A row with several tools counts for each of them:
+     - `ConfigurationFile`: the repository has a `.codacy.yaml`, so no rule was added. One item for the global `exclude` (`toolName: ""`) and one per tool with its own `exclude` (for example `Lizard`).
+     - `LimitReached`: the Reason names the repository limit of ignore rules (for example "This repository already has N file and folder rules.").
+     - `InvalidPattern`: any other Reason from Codacy.
+   - Do not create or modify any file in the repository.
 
-4. **Write the summary** to `.codacy/configure-codacy-cloud-summary.json` (schema below) and present a concise before/after summary to the user: metrics table (patterns, tools, issues, by category, by severity), key improvements, conflicts that blocked changes, and recommended paths to ignore.
+4. **Write the summary** to `.codacy/configure-codacy-cloud-summary.json` (schema below) and present a concise before/after summary to the user: metrics table (patterns, tools, issues, by category, by severity), key improvements, conflicts that blocked changes, and the paths ignored.
 
 5. **Clean up:**
    ```bash
@@ -286,14 +315,16 @@ Write `.codacy/configure-codacy-cloud-summary.json`. `before` values come from t
       "parameters": []
     }
   ],
-  "recommendedPathsToIgnore": [
+  "pathChanges": [
     {
       "path": "src/generated/**",
-      "reason": "Generated code. Recommended to be ignored to avoid uncontrolled issues."
+      "tools": [],
+      "reason": "Generated code (@generated header). Ignored for every tool."
     },
     {
-      "path": "src/tests/mocked.json",
-      "reason": "Triggers a significant amount of security false positives (hardcoded passwords and secrets). Could be ignored."
+      "path": "tests/**",
+      "tools": ["Lizard"],
+      "reason": "Test code. Ignored for complexity metrics only."
     }
   ],
   "keyImprovements": [
@@ -321,6 +352,12 @@ Write `.codacy/configure-codacy-cloud-summary.json`. `before` values come from t
       "toolName": "ESLint9",
       "conflict": "ConfigurationFile",
       "reason": "ESLint9 uses the project's own config file, so this pattern cannot be changed from Codacy. Adjust the project's ESLint config instead."
+    },
+    {
+      "toolName": "",
+      "conflict": "ConfigurationFile",
+      "paths": ["src/generated/**", "third_party_gen/**"],
+      "reason": "The repository has a .codacy.yaml, so Codacy reads ignores from it. Add these paths to exclude_paths in .codacy.yaml."
     }
   ]
 }
@@ -329,18 +366,18 @@ Write `.codacy/configure-codacy-cloud-summary.json`. `before` values come from t
 **Field reference**
 
 - **`summary`** — repo descriptors plus before/after counts. `languageCount` is the length of `.repository.repository.languages` from `codacy repo -o json`; `fileCount` is `.repository.fileCount` from the same call. Both are snapshots of repo state taken once at startup, not before/after pairs. `enabledPatterns`/`enabledTools` count everything enabled on Codacy (supported + cloud-only). `issuesByCategory`/`issuesBySeverity` come from the issue overview's breakdowns (apply the `Error→Critical` / `High→High` / `Warning→Medium` / `Info→Minor` level mapping).
-- **`toolName`** (used in `toolChanges`, `patternChanges`, `conflicts`) — the tool's **name as shown by `codacy tools`** (the cloud-side identifier you actually store and act on). Note this can differ from the Analysis CLI config `toolId`.
+- **`toolName`** (used in `toolChanges`, `patternChanges`, `conflicts`) — the tool's **name as shown by `codacy tools`** (the cloud-side identifier you actually store and act on). Note this can differ from the Analysis CLI config `toolId`. In a path conflict for every tool, use `""`. Never `null` and never omit it: one conflict without a string `toolName` or `reason` drops the whole `conflicts` list.
 - **`toolChanges`** — one entry per whole tool enabled or disabled. `action`: `"enabled"` or `"disabled"`. `patternsAffected`: number of patterns in that tool.
 - **`patternChanges`** — one entry per individual pattern change within a tool that stays enabled. `action`: `"enabled"`, `"disabled"`, or `"updated"`. `deltaIssues`: change in this pattern's issue count, baseline vs final. `parameters`: array of `{id, before, after}` for tuned parameters, `[]` otherwise. Do not list patterns that were added/removed as part of a whole-tool change — those are covered by `toolChanges`.
-- **`recommendedPathsToIgnore`** — array of `{path, reason}`. Recommendations only; nothing is written to the repo.
+- **`pathChanges`** — array of `{path, tools, reason}`, one item per path the import added as an ignore rule (or that was already on Codacy). `tools`: cloud tool names, `[]` for every tool. `reason`: why the path is noise. Nothing is written to the repo. Do not write `recommendedPathsToIgnore`.
 - **`keyImprovements`** — 3–6 human-readable sentences summarizing the most impactful changes, suitable to present to the user.
-- **`conflicts`** — array of changes that were attempted but blocked. `patternId` is **optional**: **omit it for whole-tool conflicts** (e.g. a tool that can't be disabled because a standard enforces it), and **include it for pattern-level conflicts**. `conflict`: `"EnforcedByCodingStandard"` (include `codingStandardName`) or `"ConfigurationFile"`. `reason`: what it reports and the recommended action (edit the coding standard / edit the tool's own config file).
+- **`conflicts`** — array of changes that were attempted but blocked. `patternId` is **optional**: **omit it for whole-tool conflicts** (e.g. a tool that can't be disabled because a standard enforces it), and **include it for pattern-level conflicts**. `conflict`: `"EnforcedByCodingStandard"` (include `codingStandardName`), `"ConfigurationFile"`, `"LimitReached"`, or `"InvalidPattern"`. A path conflict has no `patternId` and has `paths`: the blocked `exclude` paths. `reason`: what it reports and the recommended action (edit the coding standard / edit the tool's own config file / add the paths to `.codacy.yaml` / fix or drop the path).
 
 ## Noise-evaluation guidance
 
 Apply judgment proportional to relevance — be more demanding before disabling important patterns, more relaxed about low-relevance noise.
 
-- **Security patterns get extra caution.** It *is* fine to disable a Security pattern that is irrelevant to this codebase (wrong stack or framework) or that only produces false positives — but be thorough and think twice before disabling any security pattern. When in doubt, inspect real examples first (`codacy issues -p <patternId> -o json`) and prefer parameter tuning or a path-ignore recommendation over disabling.
+- **Security patterns get extra caution.** It *is* fine to disable a Security pattern that is irrelevant to this codebase (wrong stack or framework) or that only produces false positives — but be thorough and think twice before disabling any security pattern. When in doubt, inspect real examples first (`codacy issues -p <patternId> -o json`) and prefer parameter tuning or a path in `exclude` over disabling.
 - **Never lightly disable Critical or High severity patterns.** Disable them only when clearly wrong-stack or confirmed false positives.
 - **Be lenient on low-relevance categories** — CodeStyle, Documentation, Comprehensibility, and Minor-severity issues are the first to cut when they are noisy or mismatched to the project's conventions.
 - **Prefer parameter tuning over disabling** wherever a threshold exists (Lizard complexity, line length, parameter counts) — it reduces noise while keeping the rule active.
@@ -353,4 +390,4 @@ Apply judgment proportional to relevance — be more demanding before disabling 
 - **Semgrep** — ships patterns for 30+ languages; disabling patterns for languages not in the repo is usually the single biggest noise reduction. Cross-reference the pattern ID prefix (e.g. `python.`, `javascript.`, `java.`).
 - **Lizard (complexity)** — has CCN, NLOC, and parameter-count rules with configurable `threshold` parameters. For mature codebases, raise the medium thresholds to match the project's profile rather than disabling, to preserve visibility into genuinely complex code.
 - **ESLint9 / Stylelint** — if the repo has its own config file and uses it on Codacy, the tool runs in Configuration File mode; its patterns cannot be changed from Codacy (these show up as `ConfigurationFile` conflicts). Note this to the user — noise must be reduced in the project's own config.
-- **markdownlint** — rules like MD033 (inline HTML), MD034 (bare URLs), MD024 (duplicate headings) fire heavily on changelogs and generated docs. These are stylistic; recommend ignoring the noisy paths rather than keeping the noise.
+- **markdownlint** — rules like MD033 (inline HTML), MD034 (bare URLs), MD024 (duplicate headings) fire heavily on changelogs and generated docs. These are stylistic; add the noisy paths to `exclude` before the first import rather than keeping the noise.
