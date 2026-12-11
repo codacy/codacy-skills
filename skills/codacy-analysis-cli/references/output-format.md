@@ -39,7 +39,7 @@ Tools that were available and ran (or could run in inspect mode).
 | `toolId` | string | Tool identifier (e.g., `"Ruff"`, `"ESLint9"`) |
 | `displayName` | string? | Human-readable name |
 | `version` | string | Detected tool version |
-| `installation` | string | `"bundled"`, `"global"`, or `"codacy"` |
+| `installation` | string | `"global"` (found on the machine) or `"codacy"` (installed by the CLI into `~/.codacy/`) |
 | `configSource` | string? | `"local"` (native config file) or `"codacy"` (Codacy patterns) |
 | `configPath` | string? | Path to native config file, when configSource is `"local"` |
 | `filesRouted` | number? | Number of files routed to this tool |
@@ -76,7 +76,9 @@ Array of issues found during analysis.
 | `multilineContent` | string[]? | All source lines for multiline issues |
 | `category` | string | Issue classification (see below) |
 | `severity` | string | Issue severity (see below) |
-| `suggestion` | string? | Suggested fix, if the tool provides one |
+| `suggestion` | string? | The flagged line with the fix applied, as Codacy Cloud shows it. Only when the fix stays on that line |
+| `fix` | object? | Machine-applicable fix: `applicability` (`"safe"` or `"unsafe"`), `edits` (`startLine`, `startColumn`, `endLine`, `endColumn`, `text`; 1-based, end exclusive) and an optional `description`. `analyze --fix` applies them |
+| `hint` | string? | The tool's prose advice ("Remove unused import"), never code |
 | `confidence` | number? | 1 = low, 2 = medium, 3 = high |
 
 ### Severity values
