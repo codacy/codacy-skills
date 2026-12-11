@@ -4,7 +4,7 @@ description: Tailors Codacy configuration to a project by discovering its stack,
 license: MIT
 metadata:
   author: Codacy
-  version: 4.3.0
+  version: 4.4.0
 ---
 
 # Configure Codacy
@@ -232,7 +232,9 @@ This filter means:
 - `AllSecurity` — ALL Security-category patterns (including non-defaults)
 - Everything else — Codacy-recommended (default) patterns at High, Warning, and Minor severity across all categories
 
-The intent is to start broad and cut in Step 4 based on actual analysis data.
+The intent is to start broad and cut in Step 4 based on actual analysis data. Passing a filter on purpose turns off the selection `init --auto` makes without one, which already leaves out low-value patterns: here Step 4 does that cut from data.
+
+`init --auto` also writes the vendored, generated, minified and fixture paths it detects into the global `exclude`, and test paths into Lizard's `exclude`. Keep them.
 
 **Apply Cloud noise pre-filter (Track A only):** If `cloudNoiseLocal` patterns were identified in Step 0c, remove them from the newly created config now. For each pattern in `cloudNoiseLocal`, find it in `.codacy/codacy.config.json` under its tool's `patterns` array and remove it. This avoids wasting local analysis time on patterns already known to be noisy from Cloud production data. Track these removals for the summary (they are pre-filter changes, reported in `patternChanges` with reason referencing Cloud data).
 
@@ -357,7 +359,7 @@ For each pattern in the baseline results, sorted by issue count (highest first),
 
 Review the top files by issue count from the baseline results (Step 3). Exclusions must be **strictly data-driven** — only add exclusions for files/paths that actually appear in the baseline results and are producing meaningful noise.
 
-**Important:** The analysis CLI already respects `.gitignore`. Files matched by `.gitignore` are never analyzed, so they do NOT need exclusion in the Codacy config. Do NOT preemptively add exclusions for paths like `dist/**`, `node_modules/**`, `build/**`, or `coverage/**` unless they are actually appearing in the results with issues.
+**Important:** The analysis CLI already respects `.gitignore`, so files it matches are never analyzed. `init --auto` has also already excluded the vendored, generated, minified and fixture paths it detected (Step 2). Do NOT preemptively add more exclusions for paths like `dist/**`, `node_modules/**`, `build/**`, or `coverage/**` unless they are actually appearing in the results with issues.
 
 **Process for each noisy file/path in the top-N by issue count:**
 
