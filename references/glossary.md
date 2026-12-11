@@ -216,6 +216,12 @@ Note: Codacy surfaces complexity both as a **metric** (on dashboards and quality
 
 ## Configuration & governance
 
+### Ignore rule
+
+> Synonyms: **ignored file**, **exclude path**
+
+A file path or glob that Codacy keeps out of the analysis, for every tool or only some. A rule records who added it: a user, auto-configuration (`autoconfig`), or Codacy itself (`default`, the built-in list such as `node_modules/` and `*.min.js`, which can't be deleted). A repository with a `.codacy.yaml` takes its excludes from that file instead. Locally, the Analysis CLI's `exclude` arrays play the same role, and `codacy tools --import` turns them into ignore rules.
+
 ### Coding Standard
 
 A reusable configuration that defines which tools and patterns should be active. Coding standards enforce consistent analysis rules across multiple repositories in an organization.
