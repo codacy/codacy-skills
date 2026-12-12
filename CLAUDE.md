@@ -71,6 +71,7 @@ Helps with Codacy.
 | `configure-codacy-cloud` | Tune Codacy config directly on the cloud (repo already on Codacy), reduce noise |
 | `setup-coverage` | Set up test coverage reporting and upload to Codacy |
 | `codacy-analysis-cli` | Run local static analysis using the Codacy Analysis CLI |
+| `install-codacy-self-hosted` | Install Codacy Self-hosted with its Helm chart: Kubernetes cluster, k3s or MicroK8s (preview) |
 
 ## Keeping this project up to date
 

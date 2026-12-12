@@ -14,6 +14,7 @@ Compatible with Claude Code, OpenAI Codex, GitHub Copilot, Gemini CLI, and any a
 | [`configure-codacy-cloud`](skills/configure-codacy-cloud/SKILL.md) | Tune Codacy configuration directly on the cloud for a repo already analyzed by Codacy |
 | [`setup-coverage`](skills/setup-coverage/SKILL.md) | Set up test coverage reporting and upload to Codacy |
 | [`codacy-analysis-cli`](skills/codacy-analysis-cli/SKILL.md) | Run local static analysis using the Codacy Analysis CLI |
+| [`install-codacy-self-hosted`](skills/install-codacy-self-hosted/SKILL.md) | Install Codacy Self-hosted on a Kubernetes cluster, or on one machine with k3s or MicroK8s (preview) |
 
 ## Requirements
 
