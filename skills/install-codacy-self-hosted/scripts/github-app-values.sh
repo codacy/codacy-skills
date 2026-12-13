@@ -5,8 +5,9 @@
 #
 # Usage: github-app-values.sh [--enterprise <hostname>] <App ID> <private key .pem file> [output file]
 #
-# Reads the client secret from the terminal without echoing it. Keeps the webhook secret of an existing output file,
-# so the App's settings stay valid; otherwise generates one and prints where to find it.
+# Reads the client secret from the terminal without echoing it; with an existing output file, Enter keeps its client
+# secret, for a reinstall or a move to another machine. Keeps the webhook secret of an existing output file, so the
+# App's settings stay valid; otherwise generates one and prints where to find it.
 set -euo pipefail
 
 host=""
@@ -33,14 +34,21 @@ if [ -z "$slug" ] || [ -z "$client_id" ]; then
 fi
 echo "GitHub App: $slug (Client ID $client_id)"
 
-webhook_secret=""
+webhook_secret="" current_client_secret=""
 if [ -e "$out" ]; then
   webhook_secret=$(grep -o 'webhookSecret: *"[^"]*"' "$out" | head -1 | cut -d'"' -f2 || true)
+  current_client_secret=$(grep -o 'clientSecret: *"[^"]*"' "$out" | head -1 | cut -d'"' -f2 || true)
 fi
 new_webhook_secret=false
 if [ -z "$webhook_secret" ]; then webhook_secret=$(openssl rand -hex 32); new_webhook_secret=true; fi
 
-read -rsp "Client secret (Generate a new client secret on the App's page): " client_secret; echo
+if [ -n "$current_client_secret" ]; then
+  read -rsp "Client secret (Enter keeps the one in $out): " client_secret; echo
+  client_secret=${client_secret:-$current_client_secret}
+else
+  read -rsp "Client secret (Generate a new client secret on the App's page): " client_secret; echo
+fi
+unset current_client_secret
 [ -n "$client_secret" ] || { echo "No client secret given"; exit 1; }
 private_key=$(grep -v -- '-----' "$pem" | tr -d '\n')
 

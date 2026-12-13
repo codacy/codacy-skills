@@ -16,6 +16,10 @@ kubectl get pods -n codacy --field-selector=status.phase=Pending -o name \
 - **Cause:** the Docker Hub account can't pull one of the private repositories. Docker Hub gives the same error for a repository or tag that doesn't exist.
 - **Fix:** run `scripts/check-image-access.sh` (SKILL.md step 6). It names every repository the account can't pull. Codacy gives access, and the Secret stays as it is.
 
+**Pods in `ErrImagePull` with `pull QPS exceeded`**
+- **Cause:** the kubelet's own limit of 5 image pulls a second, in bursts of 10. A first install on one machine pulls about 30 images at once. It isn't a credentials problem.
+- **Fix:** none needed: the pods start on a later retry.
+
 **Pods stuck after the cause is fixed**
 - **Cause:** Kubernetes waits up to 5 minutes between retries.
 - **Fix:** restart the stuck pods now. Ask first: this deletes pods, which their Deployments recreate.
@@ -37,8 +41,15 @@ kubectl get pods -n codacy --field-selector=status.phase=Pending -o name \
 - **Cause:** the `codacy` user doesn't own a database, or can't create one.
 - **Fix:** see the cluster reference, section 5.
 
-**metrics-aggregation-service fails its migrations**
-- **Cause:** `pg_cron` and `pg_partman` aren't set up as the cluster reference (section 5) says, or `pg_cron` was created beforehand by an admin, or `pg_partman` is newer than 5.2.4.
+**metrics-aggregation-service or coverage-service fails its migrations**
+- **Cause:** `pg_cron` and `pg_partman` aren't set up as the cluster reference (section 5) says. The usual reasons:
+  - `codacy` isn't allowed to create `pg_cron`: it needs to be a superuser, or `rds_superuser` on Amazon RDS;
+  - an admin created `pg_cron` beforehand;
+  - `pg_partman` is newer than 5.2.4.
+
+**Database jobs fail: `cron.job_run_details` shows `connection failed`**
+- **Cause:** `pg_cron` logs in over `localhost` as `codacy` for each job, and the server asks for a password there. Nothing else shows it: partitions stop being maintained, and the cleanups don't run. The bundled PostgreSQL never has this problem, because it trusts `localhost`.
+- **Fix:** set `cron.use_background_workers = on` and `max_worker_processes = 20`, then restart PostgreSQL (cluster reference, section 5). Check again the next day (SKILL.md step 9).
 
 **Pods Pending with `Insufficient cpu` or `Insufficient memory`**
 - **Platform pods:** the nodes are too small for the sizing file. Use a smaller base file, or add nodes.
@@ -76,6 +87,10 @@ kubectl get pods -n codacy --field-selector=status.phase=Pending -o name \
 **An analysis tool fails, or an analysis ends as a partial failure**
 - **The logs:** tool and worker pods are deleted when the analysis ends, but their logs are kept for 7 days. Admin › Support builds a support bundle with them. Without the browser: `kubectl -n codacy create job --from=cronjob/codacy-support-bundle bundle-1`.
 - **On a small machine:** a tool can run out of memory on large files.
+- **A file the tool can't parse** also ends an analysis as a partial failure, as on Codacy Cloud. The tool's log names the file, for example Opengrep's `Other syntax error at line <file>:<line>`.
+
+**Where AI detection runs**
+- Its pods are named `ai-detect-<hex>`, not `codacy-<tool>-<hex>` like the analysis tools, and the worker's log calls the task `AiInventory`.
 
 **A pull request analysis fails with `UnknownHostException` in remote-provider-service's log**
 - **Cause:** the cluster's DNS couldn't resolve the provider at that moment, which is common behind an unreliable home or office router.

@@ -43,7 +43,7 @@ bash <skill-dir>/scripts/github-app-values.sh "$APP_ID" "$KEY"
 The script:
 
 - asks GitHub for the App's URL name and Client ID, using a token it signs with the private key;
-- prompts for the client secret without echoing it;
+- prompts for the client secret without echoing it. When the file already exists, Enter keeps the client secret in it, for a reinstall or a move to another machine;
 - writes `values-github.yaml` (or `values-github-enterprise.yaml`) with mode 600;
 - generates a webhook secret, or keeps the one already in the file. When it generates one, the user pastes it into the App's **Webhook secret** field. The value is in the file under `webhookSecret`. Let the user read it from the file; don't print it.
 

@@ -103,11 +103,11 @@ Production installs need two PostgreSQL servers, ideally managed (Amazon RDS, Go
 
 The user, or their database administrator, prepares the servers. Give them these steps, and don't connect to their database without asking.
 
-**On the main server**, as an admin user:
+**On the main server**, as an admin user, create the user and the 7 core databases:
 
 ```sql
 CREATE USER codacy WITH PASSWORD '...';     -- a strong password, kept for values-codacy.yaml
-ALTER ROLE codacy WITH CREATEDB;            -- lets later upgrades create new services' databases
+ALTER ROLE codacy WITH CREATEDB;            -- the chart creates the other databases with it
 CREATE DATABASE accounts WITH OWNER=codacy;
 CREATE DATABASE analysis WITH OWNER=codacy;
 CREATE DATABASE results WITH OWNER=codacy;
@@ -115,33 +115,25 @@ CREATE DATABASE metrics WITH OWNER=codacy;
 CREATE DATABASE filestore WITH OWNER=codacy;
 CREATE DATABASE jobs WITH OWNER=codacy;
 CREATE DATABASE listener WITH OWNER=codacy;
-CREATE DATABASE seat WITH OWNER=codacy;
-CREATE DATABASE metricsaggregation WITH OWNER=codacy;
-CREATE DATABASE itemsdb WITH OWNER=codacy;
-CREATE DATABASE dependenciesdb WITH OWNER=codacy;
-CREATE DATABASE activeanalysisconfigdb WITH OWNER=codacy;
-CREATE DATABASE aiinventory WITH OWNER=codacy;
-CREATE DATABASE codacytoolsdb WITH OWNER=codacy;
 ```
 
+- **The chart creates the other databases.** Before the install and before each upgrade, a job creates the newer services' databases as `codacy` when they're missing: `seat`, `metricsaggregation`, `itemsdb`, `dependenciesdb`, `activeanalysisconfigdb`, `aiinventory`, `outboundhooks`, `codacytoolsdb`, and `coveragedb` on the second server. Without `CREATEDB`, the job stops and names each missing database: create them with `OWNER=codacy`.
 - **Ownership matters.** `codacy` must own every database. On PostgreSQL 15 and later the migrations otherwise fail with `permission denied for schema public`. To fix one: `ALTER DATABASE <name> OWNER TO codacy;`.
-- **Extensions for metrics-aggregation.** It needs the extensions `pg_partman` and `pg_cron`. Load `pg_cron` at start, with its jobs in `metricsaggregation`:
+- **pg_cron and pg_partman.** metrics-aggregation partitions its tables with `pg_partman` and maintains them with `pg_cron` jobs. Load `pg_cron` at start, give it `metricsaggregation` for its jobs, and run them in background workers:
 
   ```text
   shared_preload_libraries = 'pg_cron'
   cron.database_name = 'metricsaggregation'
+  cron.use_background_workers = on
+  max_worker_processes = 20
   ```
 
-  On a managed service these are parameters (an RDS parameter group, Cloud SQL flags, Azure server parameters), and the extensions may need allowing first. The migrations create the extensions as `codacy`, so that user must be allowed to: on Amazon RDS, grant it `rds_superuser`.
-- **Known limits in the preview.** Don't create `pg_cron` beforehand as an admin: the migration that creates it then fails. A `pg_partman` newer than 5.2.4 also fails one migration. Tell the user before they pick a server version.
+  - **Why background workers:** otherwise `pg_cron` logs in over `localhost` as `codacy` for every job. On a server that asks for a password there, every job fails, with only `connection failed` in `cron.job_run_details`, and nothing else shows it. Trusting `codacy` on `127.0.0.1` and `::1` in `pg_hba.conf` also works.
+  - **Who creates the extensions:** the migrations, as `codacy`. `pg_partman` only needs `codacy` to own the database, but only a superuser can create `pg_cron`. On a server the user runs themselves, make `codacy` a superuser (`ALTER ROLE codacy SUPERUSER;`); on Amazon RDS, grant it `rds_superuser`. On a managed service, the settings above are parameters (an RDS parameter group, Cloud SQL flags, Azure server parameters), and the extensions may need allowing first.
+  - **Known limits in the preview.** Don't create `pg_cron` beforehand as an admin: the migration that creates it then fails. A `pg_partman` newer than 5.2.4 also fails one migration, and distribution packages are usually newer, so 5.2.4 may need building from source. Tell the user before they pick a server version.
+  - **The jobs the migrations schedule,** so the administrator knows they exist. In `metricsaggregation`: a cleanup of `day_zero_process` every hour, `partman.run_maintenance_proc()` every 6 hours, and `drop_detached_partitions()` daily at 04:00. In `coveragedb`: `partman.run_maintenance_proc()` daily, and a cleanup of `reports_manager.final_notification` every 10 minutes. SKILL.md step 9 checks that they ran.
 
-**On the second server**, for coverage: the same user and extensions, with `cron.database_name = 'coveragedb'`, and one database:
-
-```sql
-CREATE DATABASE coveragedb WITH OWNER=codacy;
-```
-
-It needs a server of its own because `pg_cron` runs its jobs in one database per server.
+**On the second server**, for coverage: the same user, with `CREATEDB`, and the same settings and extensions, except `cron.database_name = 'coveragedb'`. The chart creates the `coveragedb` database. It needs a server of its own because `pg_cron` runs its jobs in one database per server.
 
 Check that the cluster reaches both servers before installing, for example from a throwaway pod:
 

@@ -4,7 +4,7 @@ description: Installs Codacy Self-hosted, Codacy's Helm chart for Kubernetes, on
 license: MIT
 metadata:
   author: Codacy
-  version: 0.1.0
+  version: 0.2.0
 ---
 
 # Install Codacy Self-hosted
@@ -24,6 +24,7 @@ Commands below call this skill's scripts as `<skill-dir>/scripts/...`, where `<s
 These keep the user's data and credentials safe. Explain them to the user when they come up.
 
 - **Never ask for a password, token or private key in the chat, and never print one.** Give the user a command that prompts for it without echoing (`read -rsp`) and let them run it in their terminal. Scripts in this skill print names, never values.
+- **Your own checks must not print secrets either.** A rendered chart, a Secret, a values file and a pod's environment all hold them, so never show them, not even a few lines through `grep`, and never write them to a file others can read. Check them with commands that print counts, names or keys (`grep -c`, `jsonpath='{.data}'` keys). If a secret reaches the screen anyway, tell the user and have them rotate it.
 - **Confirm before anything that changes a machine or a cluster**: installing k3s or MicroK8s, installing a controller, creating a namespace, `helm upgrade --install`, deleting pods. Show the command and say what it changes. Read-only checks need no confirmation.
 - **Generate `values-secrets.yaml` once and never again.** Codacy encrypts data with its keys, so new keys make the existing data unreadable. Tell the user to back the file up somewhere safe.
 - **Keep the user's settings out of the chart's folder**, so that downloading a newer chart doesn't overwrite them. Work in one folder, `~/codacy` unless the user prefers another.
@@ -63,7 +64,7 @@ Then gather these, and say which ones are missing before starting:
 | TLS | Production | A certificate for the hostname, or cert-manager. Plain `http://` is fine for evaluation. |
 | PostgreSQL | Production | Two servers: one for most databases, a second one for coverage. See the cluster reference. |
 | A Git provider | Logging in | GitHub, GitHub Enterprise, GitLab, GitLab Enterprise, Bitbucket Cloud or Bitbucket Server. See [references/git-providers.md](references/git-providers.md). |
-| The Codacy license | Production | Without it, Codacy runs with a trial license for 4 users. |
+| The Codacy license | Production | Without it, Codacy runs with a trial license for 4 users. Admin › License shows the license an instance runs with. |
 | Concurrent analyses | Sizing | Each analysis reserves about 5 vCPUs and 13 GB while it runs. |
 
 ### Step 2: Prepare the platform
@@ -161,13 +162,13 @@ The settings live in a few files in `~/codacy`, applied in this order. Later fil
 
     ```bash
     cd ~/codacy
-    helm template codacy chart/codacy --namespace codacy --values chart/codacy/values-production.yaml \
-      --values values-secrets.yaml --values values-codacy.yaml > /tmp/codacy-render.yaml && echo "renders"
-    grep -c '<---' /tmp/codacy-render.yaml   # must print 0
-    rm /tmp/codacy-render.yaml
+    render=(helm template codacy chart/codacy --namespace codacy --values chart/codacy/values-production.yaml
+            --values values-secrets.yaml --values values-codacy.yaml)
+    "${render[@]}" > /dev/null && echo "renders"
+    "${render[@]}" | grep -c '<---'   # must print 0
     ```
 
-    A placeholder left means a setting in the base file that `values-codacy.yaml` doesn't override yet. The render fails on purpose when a required setting is missing (for example, coverage's database), and its message names it.
+    The render holds every secret, so it goes straight into `grep` and never to a file or the screen. A placeholder left means a setting in the base file that `values-codacy.yaml` doesn't override yet. The render fails on purpose when a required setting is missing (for example, coverage's database), and its message names it.
 
 5.  Check that the Docker Hub account can pull every private image, with the same files:
 
@@ -191,6 +192,7 @@ What to expect:
 
 - **Time.** The first install downloads every image: about 10 minutes on a good connection, more on a slow one.
 - **Restarts are normal at first.** The Java services restart a few times until PostgreSQL and RabbitMQ are up.
+- **`pull QPS exceeded` is normal at first, on one machine.** The kubelet pulls at most 5 images a second, in bursts of 10, and the first install asks for about 30. It isn't a credentials problem, and the pods start on a later retry.
 - **Helm's time limit.** If Helm stops at its 20-minute limit, check the pods (see [references/troubleshooting.md](references/troubleshooting.md)) and run `./upgrade.sh` again. It's safe to repeat.
 - **The listener.** No `codacy-listener-*` pod appears until a Git provider is enabled in step 8.
 
@@ -210,6 +212,22 @@ Follow [references/git-providers.md](references/git-providers.md). For GitHub an
 2.  Add an organization and a repository. That starts the first analysis.
 3.  Within a minute, a `worker-` pod must appear: `kubectl get pods -n codacy | grep worker-`. If none does, see "A repository was added, but nothing is analyzed" in the troubleshooting reference.
 4.  The first analysis downloads each analysis tool's image the first time the tool runs, so it's slower than later ones.
+5.  The next day, check that the nightly work ran. The daily CronJobs (`analysis-scheduler-service-sca-trigger`, `codacy-logs-prune`) must show a success since the install. The weekly ones (`resultsdb-cleanup` on Wednesdays, `srm-service-weekly-total-update-cron` on Mondays) show one after their first run. The suspended ones (dependency crawlers, container scanning, support bundle, advisory backfill, license enricher) are off on purpose:
+
+    ```bash
+    kubectl get cronjobs -n codacy \
+      -o custom-columns='NAME:.metadata.name,SUSPENDED:.spec.suspend,LAST SUCCESS:.status.lastSuccessfulTime'
+    ```
+
+    Then the database jobs that `pg_cron` runs on each PostgreSQL server (the cluster reference lists them). Every row must say `succeeded`:
+
+    ```sql
+    -- in metricsaggregation on the main server, and in coveragedb on the coverage server
+    SELECT jobid, status, count(*), max(start_time) FROM cron.job_run_details
+    WHERE start_time > now() - interval '1 day' GROUP BY 1, 2 ORDER BY 1;
+    ```
+
+    With the bundled PostgreSQL: `kubectl exec -n codacy codacy-postgresql-0 -- psql -U codacy -d metricsaggregation -c "<the query>"`, and the same on `codacy-postgresql-coverage-0` with `-d coveragedb`. On an external server, the user or their database administrator runs it. A `failed` row with `connection failed` means `pg_cron` can't log in: see "pg_cron and pg_partman" in the cluster reference.
 
 Hand over with a short summary for the user:
 
