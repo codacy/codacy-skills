@@ -1,10 +1,10 @@
 ---
 name: codacy-cloud-cli
-description: Uses the Codacy Cloud CLI to query repositories, issues, security findings, pull requests, tools, and patterns on Codacy Cloud. Use whenever the user mentions Codacy, asks about code quality metrics, wants to check issues or findings in a repo, inspect a pull request analysis, browse security vulnerabilities, enable or disable tools, search patterns, trigger a reanalysis, or interact with any remote Codacy data — even if they don't say "Codacy CLI" explicitly.
+description: Uses the Codacy Cloud CLI to query repositories, issues, security findings, pull requests, tools, and patterns on Codacy Cloud. Use whenever the user mentions Codacy, asks about code quality metrics, wants to check issues or findings in a repo, inspect a pull request analysis, browse security vulnerabilities, enable or disable tools, search patterns, ignore files or folders with ignore rules, browse a repository's files, manage container image SBOMs, trigger a reanalysis, or interact with any remote Codacy data — even if they don't say "Codacy CLI" explicitly.
 license: MIT
 metadata:
   author: Codacy
-  version: 1.8.0
+  version: 1.9.0
 ---
 
 # Codacy Cloud CLI
@@ -16,7 +16,7 @@ The Codacy Cloud CLI (`codacy`) is the command-line interface for Codacy Cloud. 
 ## Setup
 
 ```bash
-# Install
+# Install (needs Node.js ^22.23.4, ^24.22.1 or >=26.12.1)
 npm install -g @codacy/codacy-cloud-cli
 
 # Authenticate — 3 options:
@@ -31,6 +31,10 @@ codacy login --token <token>
 # Verify
 codacy info
 ```
+
+**Repository (project) token:** scoped to one repository, the right choice for CI. Pass it with `--repository-token <token>` or `CODACY_PROJECT_TOKEN` (Codacy > Repository > Settings > Integrations > Project API token). It works only for `tools`, `tool`, `patterns`, `pattern`, `ignore-rules`, `ignore-rule`, `issues` (including `--overview`), `repository` (without the pull request section) and `repository --reanalyze`; the other commands say they need an account token. Precedence: `--repository-token`, then `CODACY_PROJECT_TOKEN`, then `CODACY_API_TOKEN`, then stored credentials, so unset `CODACY_PROJECT_TOKEN` to use an account token. `codacy login` stores account tokens only.
+
+**Proxy:** the CLI honors `HTTPS_PROXY`/`HTTP_PROXY`, `NO_PROXY` and `SSL_CERT_FILE`/`NODE_EXTRA_CA_CERTS` (a PEM CA bundle for an SSL-inspection proxy).
 
 **Shared session:** The Cloud CLI and the Analysis CLI (`codacy-analysis`) share the same credentials at `~/.codacy/credentials`. Logging in or out with either CLI applies to both — there is no need to authenticate separately.
 
@@ -143,8 +147,12 @@ codacy issue gh my-org my-repo <issueId> --ignore
 codacy issue gh my-org my-repo <issueId> --ignore --ignore-reason FalsePositive --ignore-comment "Not applicable here"
 codacy issue gh my-org my-repo <issueId> --unignore
 
-# Bulk-ignore all issues matching filters
+# Bulk-ignore all issues matching filters (asks for confirmation; -y skips it)
 codacy issues gh my-org my-repo --severities Minor --categories CodeStyle --ignore
+
+# Issues already ignored, and potential false positives
+codacy issues gh my-org my-repo --ignored
+codacy issues gh my-org my-repo --false-positives
 ```
 
 Filters: `--branch`, `--patterns`, `--severities` (Critical,High,Medium,Minor), `--categories`, `--languages`, `--tools`, `--tags`, `--authors`
@@ -162,6 +170,8 @@ codacy findings gh my-org                       # org-wide
 codacy findings gh my-org my-repo --severities Critical,High
 codacy findings gh my-org my-repo --statuses Overdue,DueSoon
 codacy findings gh my-org my-repo --limit 500   # fetch up to N results (default 100, max 1000)
+codacy findings gh my-org --scan-types ContainerSCA            # container image findings only
+codacy findings gh my-org --image nginx --image-tag 1.25.3     # one image (and tag)
 
 # Full details for a single finding (includes CVE data and, for SCA findings, affected functions)
 codacy finding gh my-org my-repo <findingId>
@@ -172,7 +182,7 @@ codacy finding gh my-org my-repo <findingId> --ignore --ignore-reason FalsePosit
 codacy finding gh my-org my-repo <findingId> --unignore
 ```
 
-Filters: `--search`, `--severities` (Critical,High,Medium,Low), `--statuses` (Overdue,OnTrack,DueSoon,ClosedOnTime,ClosedLate,Ignored), `--categories`, `--scan-types`, `--dast-targets`
+Filters: `--search`, `--severities` (Critical,High,Medium,Low), `--statuses` (Overdue,OnTrack,DueSoon,ClosedOnTime,ClosedLate,Ignored), `--categories`, `--scan-types` (including `ContainerSCA`), `--image`, `--image-tag`, `--dast-targets`
 
 Ignore reasons: `AcceptedUse` (default) | `FalsePositive` | `NotExploitable` | `TestCode` | `ExternalCode`
 
@@ -181,6 +191,10 @@ Same affected-functions behavior as `issues`/`issue` above applies to `findings`
 ### Pull requests
 
 ```bash
+# List pull requests
+codacy pull-requests gh my-org my-repo                      # short: codacy prs
+codacy pull-requests gh my-org my-repo --state closed --base main --search "fix flaky"
+
 # PR summary (status, issues, coverage, changed files)
 codacy pull-request gh my-org my-repo <prNumber>
 
@@ -218,6 +232,7 @@ codacy tool gh my-org my-repo eslint --configuration-file true
 codacy patterns gh my-org my-repo eslint
 codacy patterns gh my-org my-repo eslint --enabled --categories Security
 codacy patterns gh my-org my-repo pylint --search W0123
+codacy patterns gh my-org my-repo eslint --matches-stack       # only patterns matching the repository's detected stack (false: only those that don't)
 
 # Full details for a specific pattern (description, parameters, severity, category)
 codacy pattern gh my-org my-repo eslint no-unused-vars
@@ -241,6 +256,67 @@ Pattern search tip: Codacy pattern IDs combine tool prefix and original ID. Use 
 codacy patterns gh my-org my-repo semgrep --search HttpGetHTTPRequest
 codacy patterns gh my-org my-repo pylint --search W0123
 ```
+
+### Files and folders
+
+```bash
+# Files and folders with grade, issues, complexity, duplication and coverage
+codacy ls gh my-org my-repo --path src/website
+codacy ls --sort issues --direction desc                 # worst first, in the current directory
+codacy directories --path src --plus-children            # folders only, one more level down (short: dirs)
+
+# One file: grade, metrics, issues, clones, and its source with coverage
+codacy file gh my-org my-repo src/index.ts
+codacy file src/index.ts --lines 40-120
+codacy file src/index.ts --no-source --branch develop
+```
+
+### Ignore rules (CLI ≥ 1.18.0)
+
+An ignore rule keeps a file, folder or glob out of the analysis, for every tool or only some (see [Ignore rule](../../references/glossary.md#ignore-rule)). Codacy's own default ignores (`node_modules`, `dist`, `*.min.js`, …) are listed with source `default` when they match files, and can't be deleted.
+
+```bash
+# List rules with tools, source, matched files, reason and who added them (short: igrs)
+codacy ignore-rules gh my-org my-repo
+codacy ignore-rules gh my-org my-repo --sources user,autoconfig --search docs/
+codacy ignore-rules gh my-org my-repo --tools eslint -o json     # rules for every tool match too
+
+# Add rules: for every tool, or only the --tools given
+codacy ignore-rules gh my-org my-repo --add "docs/**" --add generated/schema.ts
+codacy ignore-rules gh my-org my-repo --add "**/*.snap" --tools eslint,pmd --reason "Snapshots"
+codacy ignore-rules gh my-org my-repo --add "docs/**" --dry-run
+
+# Delete the stored rules that match the filters (asks for confirmation; -y skips it)
+codacy ignore-rules gh my-org my-repo --sources autoconfig --delete --dry-run
+codacy ignore-rules gh my-org my-repo --sources autoconfig --delete -y
+codacy ignore-rules gh my-org my-repo --search vendor/ --tools pmd --delete   # remove pmd from those rules, deleting rules left with no tool
+
+# One rule, by the ID column of ignore-rules (short: igr)
+codacy ignore-rule gh my-org my-repo 4521
+codacy ignore-rule gh my-org my-repo 4521 --tools eslint,pmd
+codacy ignore-rule gh my-org my-repo 4521 --all-tools --reason "Generated code"
+codacy ignore-rule gh my-org my-repo 4521 --delete -y
+```
+
+- `--sources`: `user`, `autoconfig` (added by auto-configuration) and `default`. `--source user|autoconfig` with `--add` sets who the new rules are recorded as added by (default `user`).
+- `--type file|glob` with `--add`: a literal path with a `/` is a `file` rule by default, anything else a `glob`.
+- `--tools` takes tool names or UUIDs. Like other configuration changes, rules apply from the next analysis.
+- To turn a config file's `exclude` paths into rules in one go, use `tools --import` (below).
+
+### Container images
+
+```bash
+# Images with SBOMs uploaded to an organization, with tag counts and usage against the limit (short: imgs)
+codacy images gh my-org
+
+# One image: its tags, one tag, upload an SBOM (SPDX or CycloneDX), or delete tags (short: img)
+codacy image gh my-org my-service
+codacy image gh my-org my-service --tag 1.2.3
+codacy image gh my-org my-service --tag 1.2.3 --upload ./sbom.json --environment production --repository my-repo
+codacy image gh my-org my-service --delete --keep-latest 10 --dry-run   # keep the 10 newest tags
+```
+
+Container findings for these images are in `codacy findings --scan-types ContainerSCA`.
 
 ### Importing configuration
 
@@ -295,6 +371,12 @@ codacy issue gh my-org my-repo <issueId>   # includes pattern docs and code cont
 ```bash
 codacy repository gh my-org my-repo --reanalyze-and-wait
 codacy repository gh my-org my-repo -w -o json    # JSON delta report with issue changes by pattern/severity/category
+```
+
+**Keep a generated or vendored folder out of the analysis:**
+```bash
+codacy ignore-rules gh my-org my-repo --add "src/generated/**" --dry-run   # check, then run without --dry-run
+codacy repository gh my-org my-repo --reanalyze-and-wait
 ```
 
 **Identify and reduce noise:**

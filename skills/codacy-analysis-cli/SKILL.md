@@ -1,10 +1,10 @@
 ---
 name: codacy-analysis-cli
-description: Uses the Codacy Analysis CLI to run local static analysis on repositories or specific files. Handles installation, initialization, dependency management, dry-runs, and analysis with JSON output. Use whenever the user wants to analyze code locally, run static analysis, scan for bugs or security issues, lint files, check code quality without pushing to Codacy, or run tools like ESLint, Ruff, Semgrep, RuboCop, or any other supported analyzer on their machine. Also trigger when the user asks to analyze staged changes, scan a PR locally, or set up local Codacy analysis.
+description: Uses the Codacy Analysis CLI to run local static analysis on repositories or specific files. Handles installation, initialization, dependency management, dry-runs, and analysis with JSON output. Use whenever the user wants to analyze code locally, run static analysis, scan for bugs or security issues, lint files, check code quality without pushing to Codacy, or run tools like ESLint, Ruff, Semgrep, RuboCop, or any other supported analyzer on their machine. Also trigger when the user asks to analyze staged changes, scan a PR locally, set up local Codacy analysis, apply the fixes tools suggest, upload results or a third-party SARIF to Codacy, scan a container image, upload an image SBOM, measure code complexity, or validate a .codacy.yaml.
 license: MIT
 metadata:
   author: Codacy
-  version: 1.5.0
+  version: 1.6.0
 ---
 
 # Codacy Analysis CLI
@@ -29,7 +29,7 @@ codacy-analysis --help
 
 ### Authentication (optional)
 
-Authentication is only required for `init --remote` (fetching config from a Codacy repository). Local analysis works without authentication.
+Authentication is only required for `init --remote` (fetching config from a Codacy repository), `update-config` on such a config, `upload` and `upload-sbom`. Local analysis works without authentication. `init --remote`, `update-config` and `upload` also take a repository token (`--repository-token <token>` or `CODACY_PROJECT_TOKEN`), which wins over an account token when both are set.
 
 ```bash
 # Option 1: Interactive login
@@ -70,6 +70,7 @@ The analyzed repository is **never modified outside of `.codacy/`**. The `.codac
 ### Key files
 
 - `.codacy/codacy.config.json` — Main configuration: tools, patterns, excludes, metadata. See [references/config-format.md](references/config-format.md) for the full schema
+- `.codacy/codacy.config.baseline.json` — What the generator last wrote, so `update-config` can keep your edits. Commit it with the config
 - `.codacy/generated/<ToolId>/` — Materialized tool-specific configs (gitignored)
 - `~/.codacy/credentials` — Stored API token
 - `~/.codacy/logs/` — Structured logs (JSON lines, rotated at 10 MB)
@@ -95,10 +96,13 @@ Choose the init mode based on the repository's situation:
 
 **Repository is in Codacy and you want its exact config:**
 ```bash
-# Requires authentication (login or CODACY_API_TOKEN)
+# Requires authentication (login or CODACY_API_TOKEN), or a repository token
 codacy-analysis init --remote <provider> <org> <repo>
 # e.g. codacy-analysis init --remote gh my-org my-repo
+codacy-analysis init --remote gh my-org my-repo --repository-token <token>
 ```
+
+It also copies the repository's ignored files on Codacy into `exclude`.
 
 **Repository is in Codacy but you just want sensible defaults:**
 ```bash
@@ -106,13 +110,21 @@ codacy-analysis init --remote <provider> <org> <repo>
 codacy-analysis init --default
 ```
 
-**Broad auto-tuned initialization (maximum pattern coverage):**
+**Auto-tuned initialization from the detected stack:**
 ```bash
-# Initializes with all patterns matching the given severity/category filter
+# No filter: Codacy's default patterns for the detected stack, without the low-value ones
+codacy-analysis init --auto
+
+# Maximum coverage, to trim with analysis data afterwards
 codacy-analysis init --auto "AllCritical,High,Warning,Minor,AllSecurity,ErrorProne,Performance,BestPractice,UnusedCode,Compatibility,Complexity,Comprehensibility,CodeStyle,Documentation"
+
+# Print the config as JSON and write nothing (any init mode; --compact prints one line)
+codacy-analysis init --auto --dry-run
 ```
 
-The `--auto` flag selects patterns broadly based on a comma-separated filter of severities and categories. Use this when you want to start with maximum coverage and then trim noise using analysis data.
+- **No filter:** only default patterns. Info ones only when Security or ErrorProne, Warning ones left out in BestPractice, CodeStyle, Complexity, Documentation and UnusedCode, markdownlint and Agentlinter only when the repository configures them, and of two patterns that report the same finding (Bandit's and Ruff's `S` rules) one is kept.
+- **Filters** (severities `Info`/`Minor`, `Warning`/`Medium`, `High`, `Error`/`Critical`, and categories) are OR-combined within a type and AND-combined across types. Any filter turns the no-filter selection off. Still only default patterns, unless the filter has the `All` prefix (`AllSecurity`).
+- **Excludes:** `init --auto` writes the vendored, generated, minified and fixture paths it finds into `exclude`, and test paths into Lizard's `exclude` only. `--no-auto-exclude` turns that off. With `--dry-run`, the output also lists every suggestion in `suggestedExcludes` (`pattern`, `kind`, `source`, `scope`).
 
 **Repository is not in Codacy (local-only analysis):**
 ```bash
@@ -129,15 +141,13 @@ All modes create `.codacy/codacy.config.json` in the repo root (or the file pass
 
 #### Updating an existing configuration
 
-When the config was initialized with `--remote` and you want to re-sync with the remote Codacy configuration:
+To bring the config up to date with the repository's current stack, or re-sync a `--remote` config with Codacy:
 
 ```bash
 codacy-analysis update-config
 ```
 
-This re-fetches the configuration from the same Codacy repository used during init.
-
-**Only use `update-config` with `--remote` configs.** For configs initialized with `--default` or bare `init`, `update-config` re-runs the original init mode, which would overwrite any manual changes you've made to the config file.
+It re-runs the mode that created the config and merges the result: disabled patterns, tuned parameters and custom excludes are kept, tools and patterns for new languages or frameworks are added, and retired patterns are removed or replaced. `--reset` regenerates from scratch and drops your edits. A `--remote` config is always re-synced from Codacy Cloud. Without `codacy.config.baseline.json` the merge only adds, so disabled patterns can come back. A malformed `.codacy.yaml` makes it exit `2` without changing anything.
 
 #### Working with alternative configuration files
 
@@ -158,24 +168,7 @@ codacy-analysis update-config --config-file .codacy/auto-config.json
 
 #### Combining configuration files (`config` command)
 
-The `config` command performs set operations on two config files, combining their tools and patterns. Use it to reconcile experimental configs with a baseline:
-
-```bash
-# Merge — union of tools/patterns from source into dest
-codacy-analysis config --merge --source .codacy/extra.json
-
-# Intersect — keep only tools/patterns present in BOTH files
-codacy-analysis config --intersect --source a.json --dest b.json
-
-# Diff — keep tools/patterns in dest that are NOT in source (dest − source)
-codacy-analysis config --diff --source baseline.json --dest .codacy/codacy.config.json
-```
-
-- Exactly **one** of `--merge`, `--intersect`, `--diff` is required.
-- `--source <path>` is **read-only** (default `.codacy/codacy.config.json`); `--dest <path>` is **overwritten** with the result (default `.codacy/codacy.config.json`).
-- At least one of `--source` / `--dest` must be provided — they cannot both fall back to the same default file.
-
-**`--dest` is overwritten in place.** Point it at a throwaway file (or back up the original first) if you need to preserve the destination config.
+`codacy-analysis config --merge|--intersect|--diff --source <a> --dest <b>` combines the tools and patterns of two config files and **overwrites `--dest`**. Details: [references/other-commands.md](references/other-commands.md#config).
 
 #### Discovering the repository stack
 
@@ -185,7 +178,7 @@ Use `discover` to auto-detect the repository's languages, frameworks, and librar
 codacy-analysis discover --output-format json --output /tmp/codacy-discover.json
 ```
 
-The output lists detected languages, frameworks, and the tools that apply. Use this to inform which tools and patterns to enable.
+The output lists detected languages, frameworks, and the tools that apply, plus the paths not worth analyzing ("Suggested excludes": vendored, generated, minified, fixtures, tests, each with its evidence) and the shape of the code (file and line lengths per language, Lizard complexity when installed). It honors `.codacy.yaml`'s `exclude_paths` (`--no-exclude` shows the raw scan). Use this to inform which tools and patterns to enable.
 
 #### Listing supported tools
 
@@ -229,7 +222,7 @@ codacy-analysis analyze --inspect --output-format json | jq '.capability.unavail
 codacy-analysis analyze --install-dependencies --output-format json
 ```
 
-This installs missing tools and then runs analysis in a single command. The installed binaries go to `~/.codacy/` (machine-scoped, reused across repositories).
+This installs missing tools and then runs analysis in a single command. The installed binaries go to `~/.codacy/` (machine-scoped, reused across repositories). npm-based tools are installed there on demand too, they don't ship with the CLI. To install without analyzing (e.g. while building an image): `codacy-analysis install --tool ESLint9 --tool Biome` or `install --all`.
 
 **Last resort: manual installation** — if `--install-dependencies` fails for a specific tool, install it manually on the machine (e.g., `brew install shellcheck`, `pip install ruff`). See [references/supported-tools.md](references/supported-tools.md) for tool details.
 
@@ -295,6 +288,9 @@ codacy-analysis analyze --diff --fail-if-missing --output-format json
 
 # Changes in a pull request (compares against the PR's target branch)
 codacy-analysis analyze --pr --fail-if-missing --output-format json
+
+# Changes relative to a given base branch
+codacy-analysis analyze --diff develop --fail-if-missing --output-format json
 ```
 
 These flags work with `--tool`, `--files`, and all other analyze options. When combined with `--files`, the intersection is used (files that match both the git scope and the file filter).
@@ -307,6 +303,9 @@ codacy-analysis analyze --parallel-tools 4 --output-format json
 
 # Increase timeout for slow tools (default: 600000ms = 10 min)
 codacy-analysis analyze --tool-timeout 600000 --output-format json
+
+# Also analyze files over Codacy Cloud's 150 KB per-file limit (skipped by default)
+codacy-analysis analyze --max-file-size 1MB --output-format json
 ```
 
 #### Strict mode
@@ -323,21 +322,28 @@ Two caveats: the check covers **every configured tool**, not just those matching
 
 Details: [references/trustworthy-results.md](references/trustworthy-results.md).
 
+#### Apply suggested fixes
+
+```bash
+# Write the safe fixes into the working tree, then report what is left
+codacy-analysis analyze --fix --output-format json
+
+# Also apply fixes the tool marks unsafe (Ruff's unsafe fixes, ESLint suggestions)
+codacy-analysis analyze --fix --unsafe-fixes --output-format json
+```
+
+One pass: overlapping fixes and files changed since the tools read them are skipped, and a fix can expose new issues, so re-run to converge. Not available with `--staged` or `--inspect`. Tools that report fixes: ESLint 8/9, Ruff, ShellCheck, Stylelint, markdownlint, Opengrep, SQLFluff and Revive. Without `--fix`, each fixable issue carries its `fix` in the JSON.
+
 #### Save output to file
 
 ```bash
 codacy-analysis analyze --output-format json --output results.json
+codacy-analysis analyze --output-format sarif --output results.sarif   # SARIF, e.g. for `upload`
 ```
 
 #### Debugging
 
-```bash
-# Verbose logging to stderr
-codacy-analysis analyze --log-level debug --output-format json
-
-# Disable log file writing (e.g., in CI)
-codacy-analysis analyze --no-log --output-format json
-```
+`--log-level debug` logs verbosely to stderr, and `--no-log` stops writing the log file (e.g. in CI).
 
 ### Step 5: Interpret results
 
@@ -378,6 +384,19 @@ Empty `executed` means nothing was scanned — **unverified, not clean**. Always
 - `1` — Issues found
 - `2` — Execution error: unavailable tools in strict mode, conflicting flags, bad `--diff` base, or tool crash (check `errors[].kind`). Never means clean.
 
+## Other commands
+
+| Command | What it does |
+|---------|--------------|
+| `upload <report>` | Upload an `analyze` report (SARIF or JSON), or a third-party SARIF, to Codacy for a commit |
+| `container-scan <image>` | Scan a container image for vulnerabilities with Trivy (exit `1` when found) |
+| `upload-sbom <image> -p <provider> -o <org>` | Generate an image SBOM with Trivy and upload it to Codacy (account token only) |
+| `complexity [path]` | Cyclomatic and cognitive complexity and nesting depth per function, file and total, with Lizard (no gating) |
+| `validate-configuration [dir]` | Check `.codacy.yaml` for errors (exit `2`) and names nothing matches (warnings) |
+| `install --tool <id>` | Install tools without analyzing |
+
+Options, auth modes and exit codes: [references/other-commands.md](references/other-commands.md).
+
 ## Common workflows
 
 ### Quick scan of a repository not in Codacy
@@ -412,12 +431,6 @@ codacy-analysis init --remote gh my-org my-repo
 codacy-analysis analyze --install-dependencies --output-format json
 ```
 
-### Check a single file for issues
-
-```bash
-codacy-analysis analyze ./src/main.py --output-format json
-```
-
 ### Re-scan after configuration changes
 
 ```bash
@@ -446,10 +459,11 @@ codacy-analysis config --merge --source .codacy/experimental.json --dest .codacy
 codacy-analysis analyze --tool Bandit --tool Brakeman --tool Trivy --tool Semgrep --tool Checkov --output-format json
 ```
 
-### Analyze a Ruby project
+### Send local results to Codacy
 
 ```bash
-codacy-analysis analyze --tool RuboCop --tool Reek --tool Brakeman --output-format json
+codacy-analysis analyze --output-format sarif --output results.sarif
+codacy-analysis upload results.sarif --repository-token <token>   # commit defaults to git HEAD
 ```
 
 ## Troubleshooting
@@ -464,7 +478,7 @@ codacy-analysis analyze --tool RuboCop --tool Reek --tool Brakeman --output-form
 | `Config already exists` on init | `.codacy/codacy.config.json` already present | Use `update-config` instead, or delete `.codacy/codacy.config.json` first |
 | Remote init fails with auth error | Missing or invalid API token | Run `codacy-analysis login` or set `CODACY_API_TOKEN` |
 | Permission errors on `~/.codacy/` | Directory ownership mismatch | Check permissions: `ls -la ~/.codacy/` |
-| Inspect shows tool as `bundled` but it fails | Bundled library tool has dependency issue | Check `--log-level debug` output; may need `npm rebuild` |
+| `update-config` exits `2` and changes nothing | `.codacy.yaml` is malformed | Run `codacy-analysis validate-configuration` and fix the errors it lists |
 | Different results than Codacy Cloud | Different tool versions or pattern config | Use `init --remote` to sync config; check tool versions in inspect output |
 | Exit `2`, `errors[].kind == "UnavailableTools"` | Strict mode and a tool can't run | Run `--install-dependencies`, or scope with `--tool <id>` |
 | Clean result but nothing scanned | No tools enabled for the changed files | Check `toolResults` is non-empty; re-run `init` |

@@ -26,10 +26,12 @@ Describes how the config was initialized. Avoid editing this manually.
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `source` | string | `"local"`, `"default"`, or `"remote"` — the init mode used |
+| `source` | string | `"local"`, `"auto"`, `"default"`, `"remote"`, or `"container"` — the init mode used |
 | `provider` | string? | Provider slug (e.g., `"gh"`). Present when source is `"remote"` |
 | `organization` | string? | Org name. Present when source is `"remote"` |
 | `repositoryName` | string? | Repo name |
+| `autoFilters` | string? | The `--auto` filter string. Present when source is `"auto"` |
+| `autoExcludeDisabled` | boolean? | `true` when created with `init --auto --no-auto-exclude`, so `update-config` keeps the detected excludes out too |
 | `languages` | string[] | Detected languages |
 | `createdAt` | string | ISO 8601 timestamp |
 | `updatedAt` | string | ISO 8601 timestamp |
