@@ -158,7 +158,8 @@ global:
   codacy:
     url: https://codacy.example.com
     backendUrl: https://codacy.example.com
-    # license: "the license Codacy gave you"      # without it: a 4-user trial
+    license: "the license Codacy gave you"            # required: without a valid license, nothing is analyzed
+    licensePublicKey: "the public key Codacy gave you"
   workerManager:
     workers:
       config:

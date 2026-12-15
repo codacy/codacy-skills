@@ -77,8 +77,14 @@ kubectl get pods -n codacy --field-selector=status.phase=Pending -o name \
 ## Analyses
 
 **A repository was added, but nothing is analyzed, and no `worker-` pod appears**
-- **First:** check that `codacy-worker-manager` is Running. Look in its log for errors: `kubectl logs -n codacy deploy/codacy-worker-manager --since=30m`.
+- **The license:** worker-manager starts no analysis without a valid license, and says why in its log every 10 minutes: `kubectl logs -n codacy deploy/codacy-worker-manager --since=30m | grep 'Analysis is paused'`. Admin › License shows the same. Fix the license (`scripts/check-license.sh`), run `./upgrade.sh`, and the waiting analyses start: worker-manager restarts when the license changes.
+- **Then:** check that `codacy-worker-manager` is Running. Look in its log for errors: `kubectl logs -n codacy deploy/codacy-worker-manager --since=30m`.
 - **A known issue:** if worker-manager started while PostgreSQL wasn't up, it can stop starting workers while its pod still looks healthy. Restart it, asking first: `kubectl rollout restart -n codacy deploy/codacy-worker-manager`. A worker should appear within a minute.
+
+**Analyses end, but repositories get no grade, and pull requests get no status from Codacy**
+- **Cause:** the engine's or portal's RabbitMQ queue has no bindings, so they receive no events. Both bind their queues only when they start, and give up if RabbitMQ doesn't answer within 10 seconds. A broker that lost its data while they ran has the same effect. The bundled RabbitMQ re-creates their bindings each time it starts; an external one doesn't.
+- **Check:** the command in step 9 of the skill must show both queues with a count above 0. It leaves out the binding every queue has to RabbitMQ's default exchange, which doesn't deliver any events. With an external RabbitMQ, run it on the broker.
+- **Fix:** restart both, asking first: `kubectl rollout restart -n codacy deploy/codacy-engine deploy/codacy-portal`. They bind again when they start. Repositories get their grade at their next analysis; reanalyze one to check.
 
 **New commits and pull requests aren't analyzed on their own**
 - **Cause:** the provider can't deliver webhooks to Codacy (Git provider reference, last section).

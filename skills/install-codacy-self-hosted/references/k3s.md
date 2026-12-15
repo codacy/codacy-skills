@@ -96,14 +96,15 @@ Over plain `http://`, users must type `http://` exactly. The NGINX Ingress Contr
 
 ## 5. `values-codacy.yaml` for one machine
 
-For evaluation with the bundled PostgreSQL, generate the secrets with `new-values-secrets.sh --bundled-postgres`. It creates all the databases on its first start. Then `values-codacy.yaml` only needs the address:
+For evaluation with the bundled PostgreSQL, generate the secrets with `new-values-secrets.sh --bundled-postgres`. It creates all the databases on its first start. Then `values-codacy.yaml` only needs the address and the license:
 
 ```yaml
 global:
   codacy:
     url: http://codacy.192.168.1.50.nip.io
     backendUrl: http://codacy.192.168.1.50.nip.io
-    # license: "the license Codacy gave you"
+    license: "the license Codacy gave you"            # required: without a valid license, nothing is analyzed
+    licensePublicKey: "the public key Codacy gave you"
 codacy-ingress:
   ingress:
     hostname:

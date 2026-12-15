@@ -27,7 +27,7 @@ codacy/repository-setup
 codacy/ai-detect"
 
 auth=$(kubectl get secret "$secret" -n "$namespace" -o jsonpath='{.data.\.dockerconfigjson}' 2>/dev/null \
-  | base64 -d 2>/dev/null | grep -o '"auth":"[^"]*"' | head -1 | cut -d'"' -f4)
+  | base64 -d 2>/dev/null | grep -o '"auth": *"[^"]*"' | head -1 | sed 's/.*"\([^"]*\)"$/\1/')
 if [ -z "$auth" ]; then
   echo "No Docker Hub credentials in Secret $secret in namespace $namespace."
   echo "Create it with: kubectl create secret docker-registry $secret --namespace $namespace --docker-username=... --docker-password=..."
