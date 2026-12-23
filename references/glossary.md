@@ -226,7 +226,7 @@ A file path or glob that Codacy keeps out of the analysis, for every tool or onl
 
 A reusable configuration that defines which tools and patterns should be active. Coding standards enforce consistent analysis rules across multiple repositories in an organization.
 
-- Up to 10 coding standards per organization.
+- Up to 30 coding standards per organization by default.
 - Multiple standards can apply to the same repository; their configurations are merged.
 - Coding standards marked as **default** are automatically applied to new repositories.
 - Tools and patterns enforced by a coding standard cannot be overridden at the repository level.

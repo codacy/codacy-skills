@@ -1,10 +1,10 @@
 ---
 name: codacy-cloud-cli
-description: Uses the Codacy Cloud CLI to query repositories, issues, security findings, pull requests, tools, and patterns on Codacy Cloud. Use whenever the user mentions Codacy, asks about code quality metrics, wants to check issues or findings in a repo, inspect a pull request analysis, browse security vulnerabilities, enable or disable tools, search patterns, ignore files or folders with ignore rules, browse a repository's files, manage container image SBOMs, trigger a reanalysis, or interact with any remote Codacy data — even if they don't say "Codacy CLI" explicitly.
+description: Uses the Codacy Cloud CLI to query repositories, issues, security findings, pull requests, tools, and patterns on Codacy Cloud. Use whenever the user mentions Codacy, asks about code quality metrics, wants to check issues or findings in a repo, inspect a pull request analysis, browse security vulnerabilities, enable or disable tools, search patterns, view, create or edit coding standards, ignore files or folders with ignore rules, browse a repository's files, manage container image SBOMs, trigger a reanalysis, or interact with any remote Codacy data — even if they don't say "Codacy CLI" explicitly.
 license: MIT
 metadata:
   author: Codacy
-  version: 1.9.0
+  version: 1.10.0
 ---
 
 # Codacy Cloud CLI
@@ -76,7 +76,7 @@ Auto-detection supports GitHub, GitLab, and Bitbucket remote URLs. If the remote
 
 - **Data reflects the HEAD commit** — issue lists, coverage, and security findings always show the state of the latest analyzed commit on the branch or pull request. There is no per-file or per-line historical view.
 - **Configuration changes are not instant** — enabling/disabling tools or patterns, changing parameters, and ignoring issues only take effect after the next analysis. That means either triggering a reanalysis via `--reanalyze` or waiting for the next commit to be pushed.
-- **Organization standards are enforced and cannot be overridden at repository level** — if a pattern is enforced by a Coding Standard at the organization level, its enabled/disabled state and parameters cannot be changed per-repository. To change it, the standard must be updated at the organization level.
+- **Organization standards are enforced and cannot be overridden at repository level** — if a pattern is enforced by a Coding Standard at the organization level, its enabled/disabled state and parameters cannot be changed per-repository. To change it, update the coding standard itself (see [Coding standards](#coding-standards-cli--1190)), which affects every repository linked to it.
 
 ### Reanalysis
 
@@ -249,13 +249,54 @@ codacy patterns gh my-org my-repo pylint --categories CodeStyle --severities Min
 
 **Configuration file and coding standard awareness:**
 - When a tool uses a local configuration file (`--configuration-file true`), `codacy patterns` skips fetching managed patterns (they don't apply)
-- When a pattern is enforced by a coding standard, `--enable`/`--disable` will refuse the operation with a message indicating which standard enforces it. Update the coding standard at the organization level instead, or unlink the standard from the repository first (`codacy repository ... --unlink-standard <id>`)
+- When a pattern is enforced by a coding standard, `--enable`/`--disable` will refuse the operation with a message indicating which standard enforces it. Edit the coding standard instead (`codacy standard`, see [Coding standards](#coding-standards-cli--1190)), which affects every repository linked to it, or unlink the standard from the repository first (`codacy repository ... --unlink-standard <id>`)
 
 Pattern search tip: Codacy pattern IDs combine tool prefix and original ID. Use `--search` with the original ID to find them:
 ```bash
 codacy patterns gh my-org my-repo semgrep --search HttpGetHTTPRequest
 codacy patterns gh my-org my-repo pylint --search W0123
 ```
+
+### Coding standards (CLI ≥ 1.19.0)
+
+A coding standard sets the languages, tools and patterns for every repository linked to it (see [Coding Standard](../../references/glossary.md#coding-standard)). `<standard>` is a name or an ID. These commands need an account token.
+
+```bash
+# List them, or show one: languages, repositories and enabled tools (short: stds, std)
+codacy standards gh my-org
+codacy standard gh my-org "Backend"
+codacy standard gh my-org "Backend" --tool bandit                # patterns that are on for one tool
+
+# Edit tools, patterns, name and languages
+codacy standard gh my-org "Backend" --disable-tools pylint --enable-patterns Bandit_B101 --dry-run
+codacy standard gh my-org "Backend" --enable-patterns Lizard_nloc-medium --parameter threshold=80 --dry-run
+codacy standard gh my-org "Backend" --rename "Services" --languages Python,Go --dry-run
+
+# Link repositories, and set as default for repositories added from now on
+codacy standard gh my-org "Backend" --link-repos api,billing --unlink-repos web --set-default --dry-run
+
+# Create from Codacy's defaults, from a repository's settings, or as a copy
+codacy standard gh my-org --create "Python baseline" --languages Python --link-repos api --dry-run
+codacy standard gh my-org --create "Services" --from-repository api --dry-run
+codacy standard gh my-org --create "Backend strict" --from-standard "Backend" --dry-run
+
+# Delete
+codacy standard gh my-org "Backend" --delete --dry-run
+```
+
+**Before changing a coding standard:** a change can affect many repositories.
+1. Run the command with `--dry-run` and show the user the result, with the linked repositories (`codacy standard gh my-org "Backend"`).
+2. Run it again with `-y` instead of `--dry-run` only after the user agrees.
+3. Never use `--delete` unless the user asked to delete that coding standard. It can't be undone.
+
+**What to expect:**
+- **An edit gives the coding standard a new ID** and deletes its open drafts, also other people's. Afterwards use the name, or `newId` from `-o json`. Linking and the default setting keep the ID.
+- Edits can't be in the same command as `--link-repos`, `--unlink-repos`, `--set-default` or `--unset-default`. Run two commands.
+- `--create` also takes `--link-repos` and `--set-default`. Make other changes afterwards, as an edit.
+- `--languages` replaces the whole list. Removing a language can remove tools and unlink repositories, and the dry run lists them.
+- `--parameter` needs exactly one pattern in `--enable-patterns`. A pattern can only change if its tool is on, so add `--enable-tools` if it's off.
+- `--from-repository` refuses a repository that already follows a coding standard. Copy that one with `--from-standard`.
+- To find pattern IDs, use `--tool` above, or `codacy patterns gh my-org my-repo <tool> --search <text>` on any repository.
 
 ### Files and folders
 
