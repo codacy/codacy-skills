@@ -299,7 +299,7 @@ codacy standard gh my-org <draftId> --delete --dry-run
 - `--languages` replaces the whole list. Adding a language turns on its default tools, and removing one can remove tools. The dry run lists both.
 - `--parameter` needs exactly one pattern in `--enable-patterns`, and turns that pattern on if it was off. To only change a limit, first check with `--tool` that the pattern is on.
 - A pattern can only change if its tool is on, so add `--enable-tools` if it's off.
-- Use tool names as `standard` prints them, with quotes if they have spaces (`"PHP Mess Detector"`, not `php-mess-detector`).
+- Tool names with spaces work in quotes (`"PHP Mess Detector"`) or, from CLI 1.19.1, with hyphens (`php-mess-detector`). On 1.19.0, use quotes.
 - `--from-repository` refuses a repository that follows a coding standard. If it follows one, copy that with `--from-standard`. If it follows several, no single copy has the same settings, so ask the user which one to copy, or link the other repositories to the same ones.
 - A repository can follow several coding standards, so a pattern that you turn off in one can still be on through another, with its own limit. `codacy pattern gh my-org my-repo <tool> <patternId>` shows the values a repository uses and which coding standard sets them. After an unlink, the repository uses its own settings for the tools that no other coding standard covers.
 - To find pattern IDs, use `--tool` above, or `codacy patterns gh my-org my-repo <tool> --search <text>` on any repository.
