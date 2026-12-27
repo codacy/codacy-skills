@@ -25,6 +25,12 @@ codacy/related-code-graph
 codacy/stack-discovery
 codacy/repository-setup
 codacy/ai-detect"
+# The scan jobs that active-analysis-manager starts, when it's on: container scanning (Trivy) and DAST (ZAP)
+if printf '%s' "$rendered" | grep -q 'codacy/active-analysis-manager-sh'; then
+  repos="$repos
+codacy/codacy-trivy-container-scan
+codacy/codacy-zap"
+fi
 
 auth=$(kubectl get secret "$secret" -n "$namespace" -o jsonpath='{.data.\.dockerconfigjson}' 2>/dev/null \
   | base64 -d 2>/dev/null | grep -o '"auth": *"[^"]*"' | head -1 | sed 's/.*"\([^"]*\)"$/\1/')
